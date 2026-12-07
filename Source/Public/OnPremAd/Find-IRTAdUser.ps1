@@ -9,11 +9,13 @@ function Find-IRTAdUser {
     applied across DisplayName, Name, UserPrincipalName, ProxyAddresses (email extracted
     by regex), SamAccountName, and ObjectGUID.
 
-    If a single user is found, the full AD object is retrieved and stored in
-    $Global:IRT_UserObject. Use -VarPrefix to change the variable name
-    (e.g. 'Admin' > $Global:IRT_AdminUserObject). For multiple matches the results are
-    displayed but no global is set. Use -Script to suppress global side effects and
-    return objects directly.
+    For each search that matches exactly one user, the full AD object is retrieved. A search
+    that matches more than one user is displayed with an error and adds no user. The users
+    found are stored in $Global:IRT_UserObject: a single object when one user is found, an
+    array when more than one is found. A user found by more than one search is stored once.
+    Use -VarPrefix to change the variable name
+    (e.g. 'Admin' > $Global:IRT_AdminUserObject). Use -Script to suppress global side effects
+    and return objects directly.
 
     .PARAMETER Search
     One or more search strings. Each string is independently searched across all supported
@@ -40,6 +42,12 @@ function Find-IRTAdUser {
 
     .EXAMPLE
     ```powershell
+    Find-IRTAdUser flast,jsmith
+    ```
+    Stores both users in $Global:IRT_UserObject if each search matches exactly one user.
+
+    .EXAMPLE
+    ```powershell
     Find-IRTAdUser flast@contoso.com
     ```
     Searches by email address.
@@ -61,7 +69,8 @@ function Find-IRTAdUser {
     Microsoft.ActiveDirectory.Management.ADUser[] when -Script is used.
 
     .NOTES
-    Version: 1.3.0
+    Version: 1.3.1
+    1.3.1 - Fixed bug where several searches that each found one user stored no user.
     1.3.0 - Added -FromClipboard to read one search query per clipboard line.
     1.2.1 - Fixed bug where script was passing collections of user objects rather than user objects.
     1.2.0 - Major rewrite.
@@ -96,6 +105,7 @@ function Find-IRTAdUser {
 
         # variables
         $ScriptUserObjects = [System.Collections.Generic.List[PsObject]]::new()
+        $SeenGuids = [System.Collections.Generic.HashSet[string]]::new()
         $GetProperties = @(
             'DisplayName'
             'Enabled'
@@ -154,6 +164,12 @@ function Find-IRTAdUser {
                     $MatchingUsers | Format-Table $DisplayProperties
                 }
 
+                # skip a user an earlier search already found
+                $Guid = [string] $MatchingUsers[0].ObjectGUID
+                if (-not $SeenGuids.Add($Guid)) {
+                    continue
+                }
+
                 # get full user object
                 $FullUserObject = Get-AdUser -Identity $MatchingUsers[0] -Property *
 
@@ -183,23 +199,29 @@ function Find-IRTAdUser {
             return $ScriptUserObjects
         }
 
-        # if one user
-        if (($ScriptUserObjects | Measure-Object).Count -eq 1) {
+        if ($ScriptUserObjects.Count -gt 0) {
+
+            # one user is stored as a single object, so AD cmdlets can take it as -Identity
+            if ($ScriptUserObjects.Count -eq 1) {
+                $Value = $ScriptUserObjects[0]
+            }
+            else {
+                $Value = @($ScriptUserObjects)
+            }
 
             # set objects
             $VariableParams = @{
                 Name  = "IRT_${VarPrefix}UserObject"
-                Value = $ScriptUserObjects | Select-Object -First 1
+                Value = $Value
                 Scope = 'Global'
                 Force = $true
             }
             New-Variable @VariableParams
             Write-IRT "Created `$Global:IRT_${VarPrefix}UserObject"
-        }
-        elseif (($ScriptUserObjects | Measure-Object).Count -gt 1) {
 
-            Write-IRT 'Multiple users found. Refine search.' -Level Error
-            $ScriptUserObjects | Format-Table $DisplayProperties
+            if ($ScriptUserObjects.Count -gt 1) {
+                $ScriptUserObjects | Format-Table $DisplayProperties
+            }
         }
     }
 }

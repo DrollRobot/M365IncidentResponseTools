@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- `Find-IRTAdUser` with several searches stored no user when each search found one
+  user. It now stores all of them.
+
 ## [2.13.0] - 2026-10-29 - Disable and enable service principals
 
 ### Added
