@@ -38,8 +38,9 @@ function Get-IRTGraphDefaultScope {
         # Read applications and service principals, including their app role assignments.
         # Used by: Show-IRTServicePrincipal, Get-IRTServicePrincipal, Find-IRTDirectoryObject
         'Application.Read.All'
-        # Enable and disable service principals.
-        # Used by: Disable-IRTServicePrincipal, Enable-IRTServicePrincipal
+        # Enable, disable, and delete service principals, and delete app registrations.
+        # Used by: Disable-IRTServicePrincipal, Enable-IRTServicePrincipal,
+        # Remove-IRTServicePrincipal
         'Application.ReadWrite.All'
         # Read Entra sign-in and directory audit logs.
         # Used by: Get-IRTEntraUserSignInLog, Get-IRTEntraSPSignInLog, Get-IRTEntraAuditLog

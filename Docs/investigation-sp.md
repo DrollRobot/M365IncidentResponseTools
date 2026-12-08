@@ -63,6 +63,29 @@ Use [Enable-IRTServicePrincipal](M365IncidentResponseTools/Enable-IRTServicePrin
 (alias `EnableSP`) to reverse. Your account needs the Application Administrator or Cloud
 Application Administrator role.
 
+## Deleting a Service Principal
+
+```powershell
+# delete the service principal(s) selected with Find-IRTServicePrincipal
+Remove-IRTServicePrincipal
+
+# delete a specific service principal object
+RemoveSP -ServicePrincipalObject $SP
+```
+
+The command shows the service principal's details, then asks you to type its name to
+confirm. If the app is registered in this tenant, the command also deletes the app
+registration. Deleting an app registration stops the app from working in every other
+tenant that uses it.
+
+Service principals that belong to Microsoft's own apps, such as Microsoft Graph, get extra
+warnings and a second prompt, where you type `DELETE MICROSOFT APP`. `-Force` skips the
+name prompt for other apps, but never for a Microsoft app.
+
+Entra keeps deleted service principals and app registrations for 30 days. You can restore
+them from deleted items during that time. Your account needs the Application
+Administrator or Cloud Application Administrator role.
+
 ## Service Principal Commands
 
 | Command | Description |
@@ -74,6 +97,7 @@ Application Administrator role.
 | [Get-IRTUserServicePrincipal](M365IncidentResponseTools/Get-IRTUserServicePrincipal.md) | Lists OAuth2 applications a user has personally consented to. |
 | [Disable-IRTServicePrincipal](M365IncidentResponseTools/Disable-IRTServicePrincipal.md) | Disables a service principal, so Entra stops issuing tokens for the app. |
 | [Enable-IRTServicePrincipal](M365IncidentResponseTools/Enable-IRTServicePrincipal.md) | Re-enables a previously disabled service principal. |
+| [Remove-IRTServicePrincipal](M365IncidentResponseTools/Remove-IRTServicePrincipal.md) | Deletes a service principal, and its app registration when the app is registered in this tenant. |
 | [Get-IRTEntraSPSignInLog](M365IncidentResponseTools/Get-IRTEntraSPSignInLog.md) | Downloads service principal sign-in logs enriched with geolocation and error descriptions. |
 | [Show-IRTEntraSPSignInLog](M365IncidentResponseTools/Show-IRTEntraSPSignInLog.md) | Processes service principal sign-in log objects into an Excel spreadsheet. |
 | [Get-IRTTenantOwner](M365IncidentResponseTools/Get-IRTTenantOwner.md) | Looks up an Entra ID tenant by domain or GUID and returns its display name, domain, tenant ID, and cloud. Useful for resolving an app's AppOwnerOrganizationId. |

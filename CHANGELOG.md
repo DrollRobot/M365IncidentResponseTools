@@ -9,6 +9,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `Get-IRTEntraUserSignInLog -UserAgent` downloads only sign-ins whose user agent starts
   with the given text.
+- `Remove-IRTServicePrincipal` deletes an enterprise app, and its app registration when the
+  app is registered in this tenant.
 
 ## [2.13.1] - 2026-12-07 - Find-IRTAdUser fix, Copy-IRTFunction command list
 
