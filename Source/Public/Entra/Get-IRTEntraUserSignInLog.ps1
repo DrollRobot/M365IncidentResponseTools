@@ -13,6 +13,9 @@ function Get-IRTEntraUserSignInLog {
     naming, and hands off to the shared Invoke-IRTSignInLogQuery engine (chunking,
     throttle/retry, export). For service principal sign-ins, see Get-IRTEntraSPSignInLog.
 
+    -UserAgent limits the download to sign-ins whose user agent starts with given text.
+    Graph applies the filter, so sign-ins that don't match are never downloaded.
+
     Date range defaults to the last 30 days when no -Days, -Start, or -End is specified.
 
     .PARAMETER UserObject
@@ -65,6 +68,15 @@ function Get-IRTEntraUserSignInLog {
     Limit results to device code sign-ins: the redemption leg (authenticationProtocol)
     and the downstream token use Entra carries forward on originalTransferMethod.
 
+    .PARAMETER UserAgent
+    One or more user agent values. Only sign-ins whose user agent starts with one of the
+    values are downloaded. Graph does the matching, so sign-ins that don't match are never
+    downloaded. Graph can only match the start of the user agent, so values containing the
+    wildcards * or ? are refused. Matching ignores upper and lower case. Pass several
+    values to match any of them in one query. Works with -UserObject, -AllUsers, and
+    -IpAddress. Requires the beta endpoint (the default): -Beta $false is refused because
+    sign-ins from the v1.0 endpoint do not include the user agent.
+
     .PARAMETER Beta
     Use the Microsoft Graph beta endpoint. Default: $true.
 
@@ -104,11 +116,20 @@ function Get-IRTEntraUserSignInLog {
     ```
     Downloads interactive and non-interactive sign-ins (3-day default) for the global user.
 
+    .EXAMPLE
+    ```powershell
+    Get-IRTEntraUserSignInLog -AllUsers -UserAgent 'axios', 'python-requests' -Days 7
+    ```
+    Downloads 7 days of sign-ins for all users where the user agent starts with axios or
+    python-requests.
+
     .OUTPUTS
     None. Results are exported to an Excel workbook.
 
     .NOTES
-    Version: 2.0.0
+    Version: 2.1.0
+    2.1.0 - Added -UserAgent, a server-side starts-with filter on the user agent. File
+            names get a _UA_ flag and titles list the user agent values.
     2.0.0 - Renamed from Get-IRTEntraSignInLog. The query/chunk/throttle/export engine
             was extracted into the shared private Invoke-IRTSignInLogQuery; this function
             is now a user-specific wrapper around it (parallel to Get-IRTEntraSPSignInLog).
@@ -171,6 +192,10 @@ function Get-IRTEntraUserSignInLog {
         [switch] $NonInteractive,
         [switch] $DeviceCode,
 
+        # match sign-ins whose user agent starts with any of these values (server-side)
+        [ValidateNotNullOrEmpty()]
+        [string[]] $UserAgent,
+
         [boolean] $Beta = $true,
         [boolean] $Excel = $true,
         [boolean] $IpInfo = [bool]$Global:IRT_Config.IpInfoAvailable,
@@ -179,6 +204,53 @@ function Get-IRTEntraUserSignInLog {
     )
 
     begin {
+        $FunctionName = $MyInvocation.MyCommand.Name
+
+        #region USER AGENT
+
+        # -UserAgent is checked before any Graph call, so a bad value fails right away.
+        if ($UserAgent) {
+
+            # Graph matches userAgent with startsWith, which has no wildcards. Without this
+            # check '*python*' would return no sign-ins and give no reason.
+            $WildcardValues = @($UserAgent | Where-Object { $_ -match '[*?]' })
+            if ($WildcardValues.Count -gt 0) {
+                $ErrorParams = @{
+                    Category    = 'InvalidArgument'
+                    Message     = '-UserAgent does not support the wildcards * or ?: ' +
+                    "$($WildcardValues -join ', '). Graph can only match how a user agent " +
+                    'starts. Pass the text the user agent starts with.'
+                    ErrorAction = 'Stop'
+                }
+                Write-Error @ErrorParams
+            }
+
+            # v1.0 accepts a userAgent filter, but it is undocumented and the sign-ins it
+            # returns have no UserAgent field, so the results could not be checked.
+            # Refuse instead of switching to beta without telling the user.
+            if (-not $Beta) {
+                $ErrorParams = @{
+                    Category    = 'InvalidArgument'
+                    Message     = '-UserAgent requires the beta endpoint. Sign-ins from ' +
+                    'the v1.0 endpoint do not include the user agent. Remove -Beta $false.'
+                    ErrorAction = 'Stop'
+                }
+                Write-Error @ErrorParams
+            }
+
+            # One clause for every query: each value becomes a startsWith test, joined with
+            # 'or'. Doubling single quotes keeps a value that contains an apostrophe from
+            # ending the filter's string early. The outer parentheses keep the 'or' from
+            # binding loosely against the and-joined clauses.
+            $UserAgentTests = foreach ($Value in $UserAgent) {
+                $EscapedValue = $Value.Replace("'", "''")
+                "startsWith(userAgent, '${EscapedValue}')"
+            }
+            $UserAgentClause = "($($UserAgentTests -join ' or '))"
+            $QuotedValues = foreach ($Value in $UserAgent) { "'${Value}'" }
+            $UserAgentTitle = "User agent starts with $($QuotedValues -join ', ')"
+        }
+
         Update-IRTToken -Service 'Graph'
         $ImportParams = @{
             Name = @(
@@ -189,6 +261,11 @@ function Get-IRTEntraUserSignInLog {
             )
         }
         Import-IRTModule @ImportParams
+
+        if ($UserAgent) {
+            Write-PSFMessage -Level 8 -Message (
+                "${FunctionName}: User agent clause: ${UserAgentClause}")
+        }
 
         #region BEGIN
 
@@ -304,13 +381,14 @@ function Get-IRTEntraUserSignInLog {
 
             # build file names # must be after target is set
             # the name is sections joined with underscores: always EntraSignInLog, then
-            # short flags for active filters (NI = incl. non-interactive, DC = device code), the
-            # subject (user / AllUsers / IP), and the timestamp. The domain is omitted -
-            # the output folder is already named for the domain.
+            # short flags for active filters (NI = incl. non-interactive, DC = device code,
+            # UA = user agent), the subject (user / AllUsers / IP), and the timestamp. The
+            # domain is omitted - the output folder is already named for the domain.
             $NameSections = [System.Collections.Generic.List[string]]::new()
             $NameSections.Add( 'EntraSignInLog' )
             if ( $NonInteractive ) { $NameSections.Add( 'NI' ) }
             if ( $DeviceCode ) { $NameSections.Add( 'DC' ) }
+            if ( $UserAgent ) { $NameSections.Add( 'UA' ) }
             # the prefix is reused as the worksheet tab name in the Show- function
             $FileNamePrefix = $NameSections -join '_'
             $NameSections.Add( $FileNameSubject )
@@ -327,6 +405,7 @@ function Get-IRTEntraUserSignInLog {
             $TitleSections.Add( $ScopeText )
             if ( $NonInteractive ) { $TitleSections.Add( 'Incl. Non-Interactive' ) }
             if ( $DeviceCode ) { $TitleSections.Add( 'Device Code' ) }
+            if ( $UserAgent ) { $TitleSections.Add( $UserAgentTitle ) }
             $TitleScope = $TitleSections -join ', '
             if ( $RangeType -eq 'Absolute' ) {
                 $DateText = "${TitleStartDate} to ${TitleEndDate}"
@@ -352,6 +431,10 @@ function Get-IRTEntraUserSignInLog {
                 $FilterStrings.Add(
                     "(authenticationProtocol eq 'devicecode'" +
                     " or originalTransferMethod eq 'deviceCodeFlow')" )
+            }
+            # user agent: the clause built in begin
+            if ( $UserAgent ) {
+                $FilterStrings.Add( $UserAgentClause )
             }
 
             # noun phrase for the "Retrieving N days of <label> logs" progress message

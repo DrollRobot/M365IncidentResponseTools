@@ -79,6 +79,21 @@
         Each record's IpAddress must equal the queried address, confirming the
         "ipAddress eq '<ip>'" filter reached Graph.
 
+-- -UserAgent (derived from a live sign-in) -------------------------------
+
+    Takes a user agent observed in the -AllUsers result and queries all users by its
+    first 20 characters. A second value that matches no real user agent is passed too,
+    so Graph has to accept two startsWith tests joined with 'or'. Because the
+    originating sign-in falls inside the window, the query must return at least that
+    record. Skipped if the AllUsers query produced no usable user agent.
+
+    'returns at least 1 sign-in for the derived user agent'
+        The originating record guarantees a non-empty result.
+
+    'every record starts with the queried user agent text'
+        Each record's UserAgent must start with the queried text, confirming the
+        startsWith(userAgent, ...) filter reached Graph rather than being dropped.
+
 -- -AllUsers, -NonInteractive, 7-day query --------------------------------
 
     Exercises the non-interactive path, which now returns BOTH interactive and
@@ -172,9 +187,11 @@ InModuleScope M365IncidentResponseTools {
 
             $script:TestUser = Get-MgUser -UserId $env:IRT_TEST_USER_ID
 
-            # captured across contexts: an IP observed in the AllUsers result,
-            # reused by the -IpAddress context to query a known-good address.
+            # captured across contexts: an IP and a user agent observed in the
+            # AllUsers result, reused by the -IpAddress and -UserAgent contexts to
+            # query known-good values.
             $script:LiveIp = $null
+            $script:LiveUserAgent = $null
         }
 
         # -------------------------------------------------------------------
@@ -260,6 +277,14 @@ InModuleScope M365IncidentResponseTools {
                         Where-Object { $_.IpAddress } |
                         Select-Object -First 1
                 ).IpAddress
+
+                # capture a user agent for the -UserAgent context. -UserAgent refuses
+                # the wildcards * and ?, so skip any user agent that contains one.
+                $script:LiveUserAgent = (
+                    $script:AllLogs |
+                        Where-Object { $_.UserAgent -and $_.UserAgent -notmatch '[*?]' } |
+                        Select-Object -First 1
+                ).UserAgent
             }
 
             It 'returns at least 1 sign-in record' {
@@ -323,6 +348,63 @@ InModuleScope M365IncidentResponseTools {
                 }
                 foreach ($Entry in $script:IpLogs) {
                     $Entry.IpAddress | Should -Be $script:LiveIp
+                }
+            }
+        }
+
+        # -------------------------------------------------------------------
+        Context '-UserAgent (derived from a live sign-in)' {
+
+            BeforeAll {
+                # Print every message rather than hiding it, and fail on Error-level ones.
+                Mock Write-IRT { Write-Host "[$Level] $Message" }
+                Mock Write-IRT -ParameterFilter { $Level -eq 'Error' } {
+                    throw "Write-IRT error: $Message"
+                }
+
+                $script:CapturedUa = $null
+                Mock Show-IRTEntraUserSignInLog { param($Logs) $script:CapturedUa = $Logs }
+
+                $script:UaPrefix = $null
+                if ($script:LiveUserAgent) {
+                    $PrefixLength = [Math]::Min(20, $script:LiveUserAgent.Length)
+                    $script:UaPrefix = $script:LiveUserAgent.Substring(0, $PrefixLength)
+
+                    # the second value matches no real user agent. It makes Graph accept
+                    # two startsWith tests joined with 'or'.
+                    $Params = @{
+                        AllUsers          = $true
+                        UserAgent         = $script:UaPrefix, 'IRT-live-test-no-match'
+                        Days              = 7
+                        ChunkDays         = 3
+                        ChunkDelaySeconds = 0
+                        Excel             = $true
+                        Xml               = $false
+                    }
+                    Get-IRTEntraUserSignInLog @Params
+                }
+                $script:UaLogs = @(
+                    $script:CapturedUa | Where-Object { $_ -and -not $_.Metadata }
+                )
+            }
+
+            It 'returns at least 1 sign-in for the derived user agent' {
+                if (-not $script:LiveUserAgent) {
+                    Set-ItResult -Skipped -Because 'no user agent from the AllUsers query'
+                    return
+                }
+                $script:UaLogs.Count | Should -BeGreaterThan 0
+            }
+
+            It 'every record starts with the queried user agent text' {
+                if (-not $script:LiveUserAgent) {
+                    Set-ItResult -Skipped -Because 'no user agent from the AllUsers query'
+                    return
+                }
+                $Comparison = [System.StringComparison]::OrdinalIgnoreCase
+                foreach ($Entry in $script:UaLogs) {
+                    $Entry.UserAgent.StartsWith($script:UaPrefix, $Comparison) |
+                        Should -BeTrue
                 }
             }
         }

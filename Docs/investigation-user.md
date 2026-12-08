@@ -83,9 +83,17 @@ Get-IRTEntraUserSignInLog -IpAddress '203.0.113.5' -Days 14
 
 # interactive and non-interactive sign-ins for a specific time range.
 Get-IRTEntraUserSignInLog -NonInteractive -Start '2026-04-01' -End '2026-04-3'
+
+# sign-ins by all users where the user agent starts with axios or python-requests
+Get-IRTEntraUserSignInLog -AllUsers -UserAgent 'axios', 'python-requests' -Days 7
 ```
 
 Results are exported to an Excel workbook.
+
+`-UserAgent` is applied by Graph, so only matching sign-ins are downloaded. Use it to
+search a large tenant without downloading every sign-in. Graph can only match the start
+of a user agent. It can't search for text in the middle, and wildcards (`*` and `?`)
+are refused. Matching ignores upper and lower case.
 
 ### Message Trace
 

@@ -325,6 +325,96 @@ Describe 'Get-IRTEntraUserSignInLog' -Tag 'unit' {
     }
 
     # -------------------------------------------------------------------
+    # Filters are split on ' and ' so each check confirms the user agent clause is one
+    # whole and-joined term, with its parentheses intact.
+    Context 'user agent filter' {
+
+        It 'adds a startsWith clause for one -UserAgent value' {
+            $P = @{ AllUsers = $true; UserAgent = 'axios'; ChunkDays = 30 }
+            Get-IRTEntraUserSignInLog @P -Excel $false -Xml $false
+            $Terms = $script:CapturedFilters[0] -split ' and '
+            $Terms | Should -Contain "(startsWith(userAgent, 'axios'))"
+        }
+
+        It 'joins several -UserAgent values with or in one query' {
+            $P = @{ AllUsers = $true; UserAgent = 'axios', 'python-requests'; ChunkDays = 30 }
+            Get-IRTEntraUserSignInLog @P -Excel $false -Xml $false
+            $IA = @{ ModuleName = $script:Mod }
+            Should -Invoke Get-MgBetaAuditLogSignIn -Times 1 -Exactly @IA
+            $Expected = "(startsWith(userAgent, 'axios')" +
+            " or startsWith(userAgent, 'python-requests'))"
+            $Terms = $script:CapturedFilters[0] -split ' and '
+            $Terms | Should -Contain $Expected
+        }
+
+        It 'doubles single quotes in a -UserAgent value' {
+            $P = @{ AllUsers = $true; UserAgent = "it's"; ChunkDays = 30 }
+            Get-IRTEntraUserSignInLog @P -Excel $false -Xml $false
+            $Terms = $script:CapturedFilters[0] -split ' and '
+            $Terms | Should -Contain "(startsWith(userAgent, 'it''s'))"
+        }
+
+        It 'keeps the user agent clause whole next to the other filter clauses' {
+            $P = @{
+                UserObject     = $script:TestUser
+                NonInteractive = $true
+                DeviceCode     = $true
+                UserAgent      = 'axios'
+                ChunkDays      = 30
+            }
+            Get-IRTEntraUserSignInLog @P -Excel $false -Xml $false
+            $Terms = $script:CapturedFilters[0] -split ' and '
+            $Terms | Should -Contain "UserId eq '$($script:TestUser.Id)'"
+            $Terms | Should -Contain "(startsWith(userAgent, 'axios'))"
+        }
+
+        It 'adds the user agent clause to every query in the IpAddress parameter set' {
+            $P = @{ IpAddress = '1.2.3.4', '5.6.7.8'; UserAgent = 'axios'; ChunkDays = 30 }
+            Get-IRTEntraUserSignInLog @P -Excel $false -Xml $false
+            $script:CapturedFilters.Count | Should -Be 2
+            foreach ($f in $script:CapturedFilters) {
+                $f -split ' and ' | Should -Contain "(startsWith(userAgent, 'axios'))"
+            }
+        }
+
+        It 'omits the user agent clause without -UserAgent' {
+            Get-IRTEntraUserSignInLog -AllUsers -ChunkDays 30 -Excel $false -Xml $false
+            $script:CapturedFilters[0] | Should -Not -Match 'userAgent'
+        }
+
+        It 'refuses the wildcard in <Value> before any Graph call' -ForEach @(
+            @{ Value = '*python*' }
+            @{ Value = 'python?' }
+        ) {
+            $P = @{ AllUsers = $true; UserAgent = $Value; Excel = $false; Xml = $false }
+            { Get-IRTEntraUserSignInLog @P } | Should -Throw -ExpectedMessage '*wildcards*'
+            Should -Invoke Update-IRTToken -Times 0 -ModuleName $script:Mod
+            Should -Invoke Get-MgBetaAuditLogSignIn -Times 0 -ModuleName $script:Mod
+        }
+
+        It 'refuses an empty -UserAgent value, which would match every sign-in' {
+            $P = @{ AllUsers = $true; UserAgent = ''; Excel = $false; Xml = $false }
+            { Get-IRTEntraUserSignInLog @P } | Should -Throw
+            Should -Invoke Get-MgBetaAuditLogSignIn -Times 0 -ModuleName $script:Mod
+        }
+
+        It 'refuses -Beta $false with -UserAgent before any Graph call' {
+            $P = @{
+                AllUsers  = $true
+                UserAgent = 'axios'
+                Beta      = $false
+                Excel     = $false
+                Xml       = $false
+            }
+            $Expected = '*requires the beta endpoint*'
+            { Get-IRTEntraUserSignInLog @P } | Should -Throw -ExpectedMessage $Expected
+            Should -Invoke Update-IRTToken -Times 0 -ModuleName $script:Mod
+            Should -Invoke Get-MgAuditLogSignIn -Times 0 -ModuleName $script:Mod
+            Should -Invoke Get-MgBetaAuditLogSignIn -Times 0 -ModuleName $script:Mod
+        }
+    }
+
+    # -------------------------------------------------------------------
     Context 'endpoint selection' {
 
         It 'uses the beta endpoint by default' {
@@ -499,11 +589,12 @@ Describe 'Get-IRTEntraUserSignInLog' -Tag 'unit' {
             $script:CapturedLogs[0].Metadata | Should -BeTrue
             # interactive all-users: no filter flags, AllUsers subject token
             $script:CapturedLogs[0].FileName | Should -Match '^EntraSignInLog_'
-            $script:CapturedLogs[0].FileName | Should -Not -Match '_NI_|_DC_'
+            $script:CapturedLogs[0].FileName | Should -Not -Match '_NI_|_DC_|_UA_'
             $script:CapturedLogs[0].FileName | Should -Match '_AllUsers_'
             # title: base label, then the subject phrase (no interactive flag by default)
             $script:CapturedLogs[0].Title | Should -Match '^Entra sign in logs\. All Users in '
-            $script:CapturedLogs[0].Title | Should -Not -Match 'Non-Interactive|Device Code'
+            $NoFlags = 'Non-Interactive|Device Code|User agent'
+            $script:CapturedLogs[0].Title | Should -Not -Match $NoFlags
         }
 
         It 'uses non-interactive naming and title metadata with -NonInteractive' {
@@ -518,6 +609,14 @@ Describe 'Get-IRTEntraUserSignInLog' -Tag 'unit' {
             Get-IRTEntraUserSignInLog @P -Excel $true -Xml $false
             $script:CapturedLogs[0].FileName | Should -Match '^EntraSignInLog_DC_'
             $script:CapturedLogs[0].Title | Should -Match 'Device Code'
+        }
+
+        It 'uses user-agent naming and title metadata with -UserAgent' {
+            $P = @{ AllUsers = $true; UserAgent = 'axios', 'python-requests'; ChunkDays = 30 }
+            Get-IRTEntraUserSignInLog @P -Excel $true -Xml $false
+            $script:CapturedLogs[0].FileName | Should -Match '^EntraSignInLog_UA_AllUsers_'
+            $Expected = "User agent starts with 'axios', 'python-requests'"
+            $script:CapturedLogs[0].Title | Should -Match $Expected
         }
 
         It 'builds an absolute-range title when the range is absolute' {
