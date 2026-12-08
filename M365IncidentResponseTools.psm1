@@ -6926,11 +6926,19 @@ function Get-AdGlobalUserObject {
     .DESCRIPTION
     Internal helper. Returns $Global:IRT_UserObject as a list. Used by onprem_ad functions
     as the fallback user-resolution mechanism when no -UserObject parameter is supplied
-    directly.
+    directly. $Global:IRT_UserObject holds a single user object, or an array when
+    Find-IRTAdUser found more than one user. Each user becomes one item in the list.
+
+    .EXAMPLE
+    $Users = Get-AdGlobalUserObject
+    Returns the AD user objects stored by Find-IRTAdUser.
+
+    .OUTPUTS
+    System.Collections.Generic.List[PSObject]
 
     .NOTES
-    Version: 1.0.0
-    #>
+    Version: 1.0.1
+    1.0.1 - Fixed bug where an array of users was returned as one item.
     #>
     [OutputType([System.Collections.Generic.List[System.Management.Automation.PSObject]])]
     [CmdletBinding()]
@@ -6946,13 +6954,15 @@ function Get-AdGlobalUserObject {
     process {
 
         if ($Global:IRT_UserObject) {
-            $ScriptUserObjects.Add($Global:IRT_UserObject)
+            foreach ($UserObject in @($Global:IRT_UserObject)) {
+                $ScriptUserObjects.Add($UserObject)
+            }
         }
 
         return $ScriptUserObjects
     }
 }
-#EndRegion '.\Private\OnPremAd\Get-AdGlobalUserObject.ps1' 35
+#EndRegion '.\Private\OnPremAd\Get-AdGlobalUserObject.ps1' 45
 #Region '.\Private\OnPremAd\Get-LocalAdSyncService.ps1' -1
 
 function Get-LocalAdSyncService {
@@ -22035,11 +22045,13 @@ function Find-IRTAdUser {
     applied across DisplayName, Name, UserPrincipalName, ProxyAddresses (email extracted
     by regex), SamAccountName, and ObjectGUID.
 
-    If a single user is found, the full AD object is retrieved and stored in
-    $Global:IRT_UserObject. Use -VarPrefix to change the variable name
-    (e.g. 'Admin' > $Global:IRT_AdminUserObject). For multiple matches the results are
-    displayed but no global is set. Use -Script to suppress global side effects and
-    return objects directly.
+    For each search that matches exactly one user, the full AD object is retrieved. A search
+    that matches more than one user is displayed with an error and adds no user. The users
+    found are stored in $Global:IRT_UserObject: a single object when one user is found, an
+    array when more than one is found. A user found by more than one search is stored once.
+    Use -VarPrefix to change the variable name
+    (e.g. 'Admin' > $Global:IRT_AdminUserObject). Use -Script to suppress global side effects
+    and return objects directly.
 
     .PARAMETER Search
     One or more search strings. Each string is independently searched across all supported
@@ -22066,6 +22078,12 @@ function Find-IRTAdUser {
 
     .EXAMPLE
     ```powershell
+    Find-IRTAdUser flast,jsmith
+    ```
+    Stores both users in $Global:IRT_UserObject if each search matches exactly one user.
+
+    .EXAMPLE
+    ```powershell
     Find-IRTAdUser flast@contoso.com
     ```
     Searches by email address.
@@ -22087,7 +22105,8 @@ function Find-IRTAdUser {
     Microsoft.ActiveDirectory.Management.ADUser[] when -Script is used.
 
     .NOTES
-    Version: 1.3.0
+    Version: 1.3.1
+    1.3.1 - Fixed bug where several searches that each found one user stored no user.
     1.3.0 - Added -FromClipboard to read one search query per clipboard line.
     1.2.1 - Fixed bug where script was passing collections of user objects rather than user objects.
     1.2.0 - Major rewrite.
@@ -22122,6 +22141,7 @@ function Find-IRTAdUser {
 
         # variables
         $ScriptUserObjects = [System.Collections.Generic.List[PsObject]]::new()
+        $SeenGuids = [System.Collections.Generic.HashSet[string]]::new()
         $GetProperties = @(
             'DisplayName'
             'Enabled'
@@ -22180,6 +22200,12 @@ function Find-IRTAdUser {
                     $MatchingUsers | Format-Table $DisplayProperties
                 }
 
+                # skip a user an earlier search already found
+                $Guid = [string] $MatchingUsers[0].ObjectGUID
+                if (-not $SeenGuids.Add($Guid)) {
+                    continue
+                }
+
                 # get full user object
                 $FullUserObject = Get-AdUser -Identity $MatchingUsers[0] -Property *
 
@@ -22209,27 +22235,33 @@ function Find-IRTAdUser {
             return $ScriptUserObjects
         }
 
-        # if one user
-        if (($ScriptUserObjects | Measure-Object).Count -eq 1) {
+        if ($ScriptUserObjects.Count -gt 0) {
+
+            # one user is stored as a single object, so AD cmdlets can take it as -Identity
+            if ($ScriptUserObjects.Count -eq 1) {
+                $Value = $ScriptUserObjects[0]
+            }
+            else {
+                $Value = @($ScriptUserObjects)
+            }
 
             # set objects
             $VariableParams = @{
                 Name  = "IRT_${VarPrefix}UserObject"
-                Value = $ScriptUserObjects | Select-Object -First 1
+                Value = $Value
                 Scope = 'Global'
                 Force = $true
             }
             New-Variable @VariableParams
             Write-IRT "Created `$Global:IRT_${VarPrefix}UserObject"
-        }
-        elseif (($ScriptUserObjects | Measure-Object).Count -gt 1) {
 
-            Write-IRT 'Multiple users found. Refine search.' -Level Error
-            $ScriptUserObjects | Format-Table $DisplayProperties
+            if ($ScriptUserObjects.Count -gt 1) {
+                $ScriptUserObjects | Format-Table $DisplayProperties
+            }
         }
     }
 }
-#EndRegion '.\Public\OnPremAd\Find-IRTAdUser.ps1' 206
+#EndRegion '.\Public\OnPremAd\Find-IRTAdUser.ps1' 228
 #Region '.\Public\OnPremAd\Find-IRTDomainController.ps1' -1
 
 function Find-IRTDomainController {
@@ -30241,6 +30273,10 @@ function Copy-IRTFunction {
 
     Use -FunctionName to include additional functions beyond the default set.
 
+    When pasted, the script ends by printing the commands it made available: the
+    module's public functions, and any functions from outside the module.
+    The module's private helpers are copied, but not listed.
+
     .PARAMETER FunctionName
     One or more additional function names to include beyond the default set.
     Accepts pipeline input.
@@ -30270,7 +30306,8 @@ function Copy-IRTFunction {
     None. Output is sent to the clipboard.
 
     .NOTES
-    Version: 2.0.3
+    Version: 2.0.4
+    2.0.4 - The pasted script lists the commands it made available.
 
     #>
     [Alias(
@@ -30351,6 +30388,7 @@ if (-not `$Global:IRT_Config) {
         $null = $Builder.AppendLine($Bootstrap)
 
         $Resolved = 0
+        $ListedCommands = [System.Collections.Generic.List[string]]::new()
         foreach ($Name in $Queue) {
             $GcParams = @{
                 Name        = $Name
@@ -30367,6 +30405,11 @@ if (-not `$Global:IRT_Config) {
             $null = $Builder.AppendLine('}')
             $null = $Builder.AppendLine()
             $Resolved++
+
+            # list the commands users call: functions from outside the module, and the
+            # module's public functions. Leave out the module's private helpers.
+            $IsPublic = -not $Cmd.Module -or $Cmd.Module.ExportedFunctions.ContainsKey($Cmd.Name)
+            if ($IsPublic) { $ListedCommands.Add($Cmd.Name) }
         }
 
         if ($Resolved -eq 0) {
@@ -30408,11 +30451,27 @@ if (-not `$Global:IRT_Config) {
             Whitespace = $true
         }
         $Formatted = Format-Powershell @FmtParams
+
+        # Format-Powershell collapses repeated spaces, which would remove the indent
+        # before each command name, so the list is added after formatting.
+        if ($ListedCommands.Count -gt 0) {
+            $Message = "Listing $($ListedCommands.Count) command(s) in the copied script."
+            Write-PSFMessage -Level 8 -Message $Message
+            $CodeGen = [System.Management.Automation.Language.CodeGeneration]
+            $ListLines = [System.Collections.Generic.List[string]]::new()
+            $ListLines.Add("Write-IRT 'Commands available:' -NoFunctionName")
+            foreach ($CommandName in ($ListedCommands | Sort-Object)) {
+                $Escaped = $CodeGen::EscapeSingleQuotedStringContent($CommandName)
+                $ListLines.Add("Write-IRT '  $Escaped' -NoFunctionName")
+            }
+            $Formatted = $Formatted + "`n" + ($ListLines -join "`n")
+        }
+
         Set-Clipboard -Value $Formatted
         Write-IRT "Copied $Resolved function(s) to clipboard."
     }
 }
-#EndRegion '.\Public\Utility\Copy-IRTFunction.ps1' 191
+#EndRegion '.\Public\Utility\Copy-IRTFunction.ps1' 218
 #Region '.\Public\Utility\Find-IRTDirectoryObject.ps1' -1
 
 function Find-IRTDirectoryObject {

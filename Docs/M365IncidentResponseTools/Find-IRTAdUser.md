@@ -4,7 +4,7 @@ external help file: M365IncidentResponseTools-Help.xml
 HelpUri: ''
 Locale: en-US
 Module Name: M365IncidentResponseTools
-ms.date: 10/29/2026
+ms.date: 12/07/2026
 PlatyPS schema version: 2024-05-01
 title: Find-IRTAdUser
 ---
@@ -41,15 +41,18 @@ The search is
 applied across DisplayName, Name, UserPrincipalName, ProxyAddresses (email extracted
 by regex), SamAccountName, and ObjectGUID.
 
-If a single user is found, the full AD object is retrieved and stored in
-$Global:IRT_UserObject.
+For each search that matches exactly one user, the full AD object is retrieved.
+A search
+that matches more than one user is displayed with an error and adds no user.
+The users
+found are stored in $Global:IRT_UserObject: a single object when one user is found, an
+array when more than one is found.
+A user found by more than one search is stored once.
 Use -VarPrefix to change the variable name
 (e.g.
 'Admin' > $Global:IRT_AdminUserObject).
-For multiple matches the results are
-displayed but no global is set.
-Use -Script to suppress global side effects and
-return objects directly.
+Use -Script to suppress global side effects
+and return objects directly.
 
 ## EXAMPLES
 
@@ -63,18 +66,25 @@ Finds users matching 'flast' and sets the global user object if exactly one matc
 ### EXAMPLE 2
 
 ```powershell
+Find-IRTAdUser flast,jsmith
+```
+Stores both users in $Global:IRT_UserObject if each search matches exactly one user.
+
+### EXAMPLE 3
+
+```powershell
 Find-IRTAdUser flast@contoso.com
 ```
 Searches by email address.
 
-### EXAMPLE 3
+### EXAMPLE 4
 
 ```powershell
 $Users = Find-IRTAdUser -Search 'flast','jsmith' -Script
 ```
 Returns matching user objects for two search strings without setting globals.
 
-### EXAMPLE 4
+### EXAMPLE 5
 
 ```powershell
 Find-IRTAdUser -FromClipboard
@@ -192,11 +202,12 @@ This cmdlet supports the common parameters: -Debug, -ErrorAction, -ErrorVariable
 ### None by default (sets global variables).
 Microsoft.ActiveDirectory.Management.ADUser[] when -Script is used.
 
-### System.Collections.Generic.List`1[[System.Management.Automation.PSObject, System.Management.Automation, Version=7.6.0.500, Culture=neutral, PublicKeyToken=31bf3856ad364e35]]
+### System.Collections.Generic.List`1[[System.Management.Automation.PSObject, System.Management.Automation, Version=7.7.0.500, Culture=neutral, PublicKeyToken=31bf3856ad364e35]]
 
 ## NOTES
 
-Version: 1.3.0
+Version: 1.3.1
+1.3.1 - Fixed bug where several searches that each found one user stored no user.
 1.3.0 - Added -FromClipboard to read one search query per clipboard line.
 1.2.1 - Fixed bug where script was passing collections of user objects rather than user objects.
 1.2.0 - Major rewrite.

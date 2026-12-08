@@ -3,7 +3,7 @@
 All notable changes to this project will be documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [2.13.1] - 2026-12-07 - Find-IRTAdUser fix, Copy-IRTFunction command list
 
 ### Changed
 

@@ -4,7 +4,7 @@ external help file: M365IncidentResponseTools-Help.xml
 HelpUri: ''
 Locale: en-US
 Module Name: M365IncidentResponseTools
-ms.date: 10/29/2026
+ms.date: 12/07/2026
 PlatyPS schema version: 2024-05-01
 title: Copy-IRTFunction
 ---
@@ -39,6 +39,10 @@ The default set includes:
   - All On-Prem AD functions
 
 Use -FunctionName to include additional functions beyond the default set.
+
+When pasted, the script ends by printing the commands it made available: the
+module's public functions, and any functions from outside the module.
+The module's private helpers are copied, but not listed.
 
 ## EXAMPLES
 
@@ -110,7 +114,8 @@ This cmdlet supports the common parameters: -Debug, -ErrorAction, -ErrorVariable
 
 ## NOTES
 
-Version: 2.0.3
+Version: 2.0.4
+2.0.4 - The pasted script lists the commands it made available.
 
 
 ## RELATED LINKS
