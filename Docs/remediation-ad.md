@@ -45,9 +45,10 @@ finduser -FromClipboard
 $Users = Find-IRTAdUser -Search 'flast','jsmith' -Script
 ```
 
-If exactly one user matches, the full AD object is stored in `$Global:IRT_UserObject` and
-subsequent commands use it automatically. If a search string matches multiple users, the
-results are displayed but nothing is selected.
+For each search string that matches exactly one user, the full AD object is stored in
+`$Global:IRT_UserObject`, and later commands use it automatically. A search string that
+matches more than one user shows the results with an error and adds no user. Users from the
+other search strings are still stored.
 
 ## Disabling a User
 
