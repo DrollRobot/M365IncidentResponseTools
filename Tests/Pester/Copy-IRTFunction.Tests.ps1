@@ -19,6 +19,15 @@
     'copies no function that uses PSFramework'
         Get-LocalAdSyncService and Get-IRTClipboardSearch imported PSFramework, which
         fails on servers without it.
+
+    'lists every public function it copies, and no private helper'
+        The copied script ends by printing the commands it made available. Private
+        helpers are copied so the public functions work, but users do not call them.
+
+    'Copy-IRTFunction pasted script' (integration)
+        The copied script, with the real Format-Powershell, is run in a new
+        PowerShell session that does not have the module. It must run without
+        errors and print the list of commands.
 #>
 
 InModuleScope M365IncidentResponseTools {
@@ -42,6 +51,7 @@ InModuleScope M365IncidentResponseTools {
                     param($Node)
                     $Node -is [System.Management.Automation.Language.CommandAst]
                 }, $true)
+            $script:TopLevel = $Ast.EndBlock.Statements
         }
 
         AfterAll {
@@ -95,6 +105,73 @@ InModuleScope M365IncidentResponseTools {
                 if ($PsfArgs) { "$Name PSFramework" }
             }
             $Found | Select-Object -Unique | Should -BeNullOrEmpty
+        }
+
+        It 'lists every public function it copies, and no private helper' {
+            $Exported = (Get-Module -Name 'M365IncidentResponseTools').ExportedFunctions.Keys
+            $Public = $script:Defined | Where-Object { $Exported -contains $_ } | Sort-Object
+            $Expected = @('Commands available:') + @($Public | ForEach-Object { "  $_" })
+
+            # the text of each top-level Write-IRT call, which runs when the script is pasted
+            $Printed = foreach ($Statement in $script:TopLevel) {
+                if ($Statement -isnot [System.Management.Automation.Language.PipelineAst]) {
+                    continue
+                }
+                $Cmd = $Statement.PipelineElements[0]
+                if ($Cmd -isnot [System.Management.Automation.Language.CommandAst]) {
+                    continue
+                }
+                if ($Cmd.GetCommandName() -eq 'Write-IRT') {
+                    $Cmd.CommandElements[1].Value
+                }
+            }
+            $Printed | Should -Be $Expected
+        }
+    }
+
+    Describe 'Copy-IRTFunction pasted script' -Tag 'integration' {
+
+        BeforeAll {
+            Mock Set-Clipboard { $script:PastedScript = $Value }
+            Mock Write-IRT { }
+
+            Copy-IRTFunction
+
+            # a new session, so the module and its functions are not loaded
+            $PowerShell = [powershell]::Create()
+            try {
+                $null = $PowerShell.AddScript($script:PastedScript).Invoke()
+                $script:PasteErrors = @($PowerShell.Streams.Error)
+                $script:Printed = @(
+                    $PowerShell.Streams.Information | ForEach-Object { $_.MessageData.Message }
+                )
+            }
+            finally {
+                $PowerShell.Dispose()
+            }
+        }
+
+        AfterAll {
+            $Names = 'PastedScript', 'PasteErrors', 'Printed'
+            Remove-Variable -Name $Names -Scope 'Script' -ErrorAction Ignore
+        }
+
+        It 'runs without errors in a session without the module' {
+            $script:PasteErrors | Should -BeNullOrEmpty
+        }
+
+        It 'prints every public function it defined' {
+            $Ast = [System.Management.Automation.Language.Parser]::ParseInput(
+                $script:PastedScript, [ref] $null, [ref] $null)
+            $Defined = $Ast.FindAll({
+                    param($Node)
+                    $Node -is [System.Management.Automation.Language.FunctionDefinitionAst]
+                }, $true).Name
+            $Exported = (Get-Module -Name 'M365IncidentResponseTools').ExportedFunctions.Keys
+            $Public = $Defined | Where-Object { $Exported -contains $_ } | Sort-Object
+            $Expected = @('Commands available:') + @($Public | ForEach-Object { "  $_" })
+
+            $script:Printed | Should -Be $Expected
         }
     }
 }

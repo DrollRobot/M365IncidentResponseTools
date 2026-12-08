@@ -19,7 +19,8 @@ Copy-IRTFunction -FunctionName 'Get-IRTMessageTrace'
 ```
 
 `Copy-IRTFunction` retrieves function definitions from any module imported in memory and concatenates
-them into a single pasteable script, then sends the result to the clipboard.
+them into a single pasteable script, then sends the result to the clipboard. When pasted, the
+script ends by printing the list of commands it made available.
 
 
 ## Finding a User

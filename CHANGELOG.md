@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- The script from `Copy-IRTFunction` prints the commands it made available when pasted.
+
 ### Fixed
 
 - `Find-IRTAdUser` with several searches stored no user when each search found one

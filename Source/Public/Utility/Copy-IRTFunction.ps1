@@ -17,6 +17,10 @@ function Copy-IRTFunction {
 
     Use -FunctionName to include additional functions beyond the default set.
 
+    When pasted, the script ends by printing the commands it made available: the
+    module's public functions, and any functions from outside the module.
+    The module's private helpers are copied, but not listed.
+
     .PARAMETER FunctionName
     One or more additional function names to include beyond the default set.
     Accepts pipeline input.
@@ -46,7 +50,8 @@ function Copy-IRTFunction {
     None. Output is sent to the clipboard.
 
     .NOTES
-    Version: 2.0.3
+    Version: 2.0.4
+    2.0.4 - The pasted script lists the commands it made available.
 
     #>
     [Alias(
@@ -127,6 +132,7 @@ if (-not `$Global:IRT_Config) {
         $null = $Builder.AppendLine($Bootstrap)
 
         $Resolved = 0
+        $ListedCommands = [System.Collections.Generic.List[string]]::new()
         foreach ($Name in $Queue) {
             $GcParams = @{
                 Name        = $Name
@@ -143,6 +149,11 @@ if (-not `$Global:IRT_Config) {
             $null = $Builder.AppendLine('}')
             $null = $Builder.AppendLine()
             $Resolved++
+
+            # list the commands users call: functions from outside the module, and the
+            # module's public functions. Leave out the module's private helpers.
+            $IsPublic = -not $Cmd.Module -or $Cmd.Module.ExportedFunctions.ContainsKey($Cmd.Name)
+            if ($IsPublic) { $ListedCommands.Add($Cmd.Name) }
         }
 
         if ($Resolved -eq 0) {
@@ -184,6 +195,22 @@ if (-not `$Global:IRT_Config) {
             Whitespace = $true
         }
         $Formatted = Format-Powershell @FmtParams
+
+        # Format-Powershell collapses repeated spaces, which would remove the indent
+        # before each command name, so the list is added after formatting.
+        if ($ListedCommands.Count -gt 0) {
+            $Message = "Listing $($ListedCommands.Count) command(s) in the copied script."
+            Write-PSFMessage -Level 8 -Message $Message
+            $CodeGen = [System.Management.Automation.Language.CodeGeneration]
+            $ListLines = [System.Collections.Generic.List[string]]::new()
+            $ListLines.Add("Write-IRT 'Commands available:' -NoFunctionName")
+            foreach ($CommandName in ($ListedCommands | Sort-Object)) {
+                $Escaped = $CodeGen::EscapeSingleQuotedStringContent($CommandName)
+                $ListLines.Add("Write-IRT '  $Escaped' -NoFunctionName")
+            }
+            $Formatted = $Formatted + "`n" + ($ListLines -join "`n")
+        }
+
         Set-Clipboard -Value $Formatted
         Write-IRT "Copied $Resolved function(s) to clipboard."
     }
