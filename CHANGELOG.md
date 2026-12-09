@@ -175,9 +175,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   search looked like a tenant with no matching activity. It now retries, then marks the
   results DATA MISSING.
 - The user investigation guide said `Get-IRTUnifiedAuditLog` searches 30 days by
-  default. It searches 1 day.
+  default. The guide now gives the real default, 1 day.
 - Token cache and Graph module load failures showed misleading errors instead of the
-  real cause.
+  real cause. The error now includes the underlying load error, or names
+  Microsoft.Graph.Authentication when it is not imported.
 
 ## [v2.10.1] - 2026-08-02
 
@@ -189,8 +190,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- On-prem commands failed in remote sessions while importing the module.
-- Broken links on the docs site.
+- On-prem commands failed in remote sessions while importing the module. They no longer
+  load PSFramework, which is not installed in those sessions.
+- Broken links on the docs site. The command reference was regenerated so page names
+  match the current command names.
 
 ## [v2.10.0] - 2026-06-30
 
@@ -225,17 +228,25 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Reconnecting or refreshing Exchange or IPPS dropped the other service's connection.
-- `Connect-IRT -Refresh` dropped scopes added with `-AdditionalScope`.
-- Graph calls failed for up to an hour after granting admin consent in a new tenant.
+  Only the service being refreshed is reconnected now.
+- `Connect-IRT -Refresh` dropped scopes added with `-AdditionalScope`. It now includes
+  them when it gets the new token.
+- Graph calls failed for up to an hour after granting admin consent in a new tenant. The
+  session now gets a new Graph token with the granted permissions.
 - Long `Get-IRTUnifiedAuditLog` searches and playbooks failed after about an hour, when
-  tokens expired.
-- Playbook steps sometimes failed when several started at the same time.
-- `Start-IRTPlaybook` removed the tenant domain from the terminal title.
+  tokens expired. They now refresh tokens as they run.
+- Playbook steps sometimes failed when several started at the same time. Steps now load
+  the module one at a time.
+- `Start-IRTPlaybook` removed the tenant domain from the terminal title. Steps no longer
+  change the title.
 - Most `Start-IRTPlaybook` steps could fail silently when the installed module version
-  differed from the one the session was running.
-- The dependency check crashed when more than one required module was missing.
-- `Connect-IRT` could report the wrong account or Graph connection state.
-- IP enrichment failed on large sign-in log pulls.
+  differed from the one the session was running. Steps now load the session's version.
+- The dependency check crashed when more than one required module was missing. It now
+  handles required modules that have no installed version.
+- `Connect-IRT` could report the wrong account or Graph connection state. The account now
+  comes from the live connection, and the Graph state from a live Graph call.
+- IP enrichment failed on large sign-in log pulls. IPs are now sent to ip_info in
+  batches.
 
 ### Security
 
@@ -251,7 +262,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `Show-IRTEntraAuditLog` failed to import from XML.
 - The `Show-` log commands crashed or prompted when given neither log objects nor
   `-XmlPath`. They now show a clear error.
-- `Show-IRTServicePrincipal` crashed when there were no results.
+- `Show-IRTServicePrincipal` crashed when there were no results. It now counts results
+  in a way that works when there are none.
 
 
 ## [v2.9.1] - 2026-06-07
@@ -271,9 +283,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- `Get-IRTTenantOwner` treated failed cross-cloud lookups as successful.
+- `Get-IRTTenantOwner` treated failed cross-cloud lookups as successful. It now checks the
+  tenant's cloud first, and skips the Graph lookup with a warning when the tenant is in a
+  different cloud.
 - `Install-IRTDependencies` failed on publisher or version conflicts, and one failed
-  install made later installs in the session fail.
+  install made later installs in the session fail. It now installs with
+  `-SkipPublisherCheck` and `-AllowClobber`, and reports a failure with an error instead
+  of an exit code that stayed set for the rest of the session.
 
 
 ## [v2.9.0] - 2026-05-30
@@ -305,7 +321,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- ip_info information was not being applied to some Unified Audit Log Excel sheets.
+- ip_info information was not being applied to some Unified Audit Log Excel sheets. All
+  sheets now use the IpAddress column name that enrichment looks for.
 
 
 ## [v2.8.2] - 2026-05-27
@@ -317,7 +334,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- ip_info presence not being detected correctly at module startup.
+- ip_info presence not being detected correctly at module startup. Startup now saves
+  the result of the ip_info check to the config.
 
 
 ## [v2.8.1] - 2026-05-26
@@ -346,8 +364,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- Bug in `Reset-ADUserPassword`.
-- `Copy-IRTFunction` aliases not working correctly.
+- Bug in `Reset-ADUserPassword`. It now requires a mode switch, such as
+  `-RandomCharacters`, because without one it set no random password.
+- `Copy-IRTFunction` aliases not working correctly. The module now exports them all, and
+  `CopyIRTFunction` replaces `CopyIRT`.
 
 
 ## [v2.7.0] - 2026-05-19
