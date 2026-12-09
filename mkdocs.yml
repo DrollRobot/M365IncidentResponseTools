@@ -67,6 +67,7 @@ nav:
       - Remove-IRTDevice: M365IncidentResponseTools/Remove-IRTDevice.md
       - Show-IRTDevice: M365IncidentResponseTools/Show-IRTDevice.md
     - Email:
+      - Get-IRTEmailConnector: M365IncidentResponseTools/Get-IRTEmailConnector.md
       - Get-IRTEmailSearch: M365IncidentResponseTools/Get-IRTEmailSearch.md
       - Get-IRTMessageTrace: M365IncidentResponseTools/Get-IRTMessageTrace.md
       - New-IRTEmailSearch: M365IncidentResponseTools/New-IRTEmailSearch.md
@@ -88,6 +89,8 @@ nav:
     - Roles:
       - Get-IRTAdminRole: M365IncidentResponseTools/Get-IRTAdminRole.md
     - Service Principals:
+      - Disable-IRTServicePrincipal: M365IncidentResponseTools/Disable-IRTServicePrincipal.md
+      - Enable-IRTServicePrincipal: M365IncidentResponseTools/Enable-IRTServicePrincipal.md
       - Find-IRTRiskyServicePrincipal: M365IncidentResponseTools/Find-IRTRiskyServicePrincipal.md
       - Find-IRTServicePrincipal: M365IncidentResponseTools/Find-IRTServicePrincipal.md
       - Get-IRTServicePrincipal: M365IncidentResponseTools/Get-IRTServicePrincipal.md
@@ -95,6 +98,7 @@ nav:
       - Get-IRTUserServicePrincipal: M365IncidentResponseTools/Get-IRTUserServicePrincipal.md
       - Open-IRTTenantOwnerCSV: M365IncidentResponseTools/Open-IRTTenantOwnerCSV.md
       - Open-IRTTenantSheet: M365IncidentResponseTools/Open-IRTTenantSheet.md
+      - Remove-IRTServicePrincipal: M365IncidentResponseTools/Remove-IRTServicePrincipal.md
       - Show-IRTServicePrincipal: M365IncidentResponseTools/Show-IRTServicePrincipal.md
     - Unified Audit Log:
       - Get-IRTTeamsExternalDomain: M365IncidentResponseTools/Get-IRTTeamsExternalDomain.md
