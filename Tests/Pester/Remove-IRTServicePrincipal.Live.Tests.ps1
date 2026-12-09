@@ -216,6 +216,9 @@ InModuleScope M365IncidentResponseTools {
             # SilentlyContinue. Each step catches its own error, so one missing object
             # does not stop the rest of the cleanup.
             function Remove-TestObject {
+                [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+                    'PSUseShouldProcessForStateChangingFunctions', '',
+                    Justification = 'Test-only cleanup helper; ShouldProcess is not applicable.')]
                 param([Parameter(Mandatory)][string] $Uri)
                 $DeleteParams = @{
                     Method      = 'DELETE'
