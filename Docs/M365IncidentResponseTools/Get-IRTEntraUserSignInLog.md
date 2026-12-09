@@ -4,7 +4,7 @@ external help file: M365IncidentResponseTools-Help.xml
 HelpUri: ''
 Locale: en-US
 Module Name: M365IncidentResponseTools
-ms.date: 12/07/2026
+ms.date: 12/08/2026
 PlatyPS schema version: 2024-05-01
 title: Get-IRTEntraUserSignInLog
 ---
@@ -22,8 +22,8 @@ Downloads user sign-in logs.
 ```
 Get-IRTEntraUserSignInLog [[-UserObject] <psobject[]>] [-Days <int>] [-Start <string>]
  [-End <string>] [-ChunkDays <int>] [-ChunkDelaySeconds <int>] [-ThrottleDelaySeconds <int>]
- [-NonInteractive] [-DeviceCode] [-Beta <bool>] [-Excel <bool>] [-IpInfo <bool>] [-Open <bool>]
- [-Xml <bool>] [<CommonParameters>]
+ [-NonInteractive] [-DeviceCode] [-UserAgent <string[]>] [-Beta <bool>] [-Excel <bool>]
+ [-IpInfo <bool>] [-Open <bool>] [-Xml <bool>] [<CommonParameters>]
 ```
 
 ### AllUsers
@@ -31,8 +31,8 @@ Get-IRTEntraUserSignInLog [[-UserObject] <psobject[]>] [-Days <int>] [-Start <st
 ```
 Get-IRTEntraUserSignInLog [-AllUsers] [-Days <int>] [-Start <string>] [-End <string>]
  [-ChunkDays <int>] [-ChunkDelaySeconds <int>] [-ThrottleDelaySeconds <int>] [-NonInteractive]
- [-DeviceCode] [-Beta <bool>] [-Excel <bool>] [-IpInfo <bool>] [-Open <bool>] [-Xml <bool>]
- [<CommonParameters>]
+ [-DeviceCode] [-UserAgent <string[]>] [-Beta <bool>] [-Excel <bool>] [-IpInfo <bool>]
+ [-Open <bool>] [-Xml <bool>] [<CommonParameters>]
 ```
 
 ### IpAddress
@@ -40,8 +40,8 @@ Get-IRTEntraUserSignInLog [-AllUsers] [-Days <int>] [-Start <string>] [-End <str
 ```
 Get-IRTEntraUserSignInLog [-IpAddress <string[]>] [-Days <int>] [-Start <string>] [-End <string>]
  [-ChunkDays <int>] [-ChunkDelaySeconds <int>] [-ThrottleDelaySeconds <int>] [-NonInteractive]
- [-DeviceCode] [-Beta <bool>] [-Excel <bool>] [-IpInfo <bool>] [-Open <bool>] [-Xml <bool>]
- [<CommonParameters>]
+ [-DeviceCode] [-UserAgent <string[]>] [-Beta <bool>] [-Excel <bool>] [-IpInfo <bool>]
+ [-Open <bool>] [-Xml <bool>] [<CommonParameters>]
 ```
 
 ## ALIASES
@@ -60,6 +60,9 @@ A thin wrapper that resolves the target users, builds the user-specific filter a
 naming, and hands off to the shared Invoke-IRTSignInLogQuery engine (chunking,
 throttle/retry, export).
 For service principal sign-ins, see Get-IRTEntraSPSignInLog.
+
+-UserAgent limits the download to sign-ins whose user agent starts with given text.
+Graph applies the filter, so sign-ins that don't match are never downloaded.
 
 Date range defaults to the last 30 days when no -Days, -Start, or -End is specified.
 
@@ -92,6 +95,14 @@ Finds all sign-ins from a specific IP over the last 14 days.
 Get-IRTEntraUserSignInLog -NonInteractive
 ```
 Downloads interactive and non-interactive sign-ins (3-day default) for the global user.
+
+### EXAMPLE 5
+
+```powershell
+Get-IRTEntraUserSignInLog -AllUsers -UserAgent 'axios', 'python-requests' -Days 7
+```
+Downloads 7 days of sign-ins for all users where the user agent starts with axios or
+python-requests.
 
 ## PARAMETERS
 
@@ -425,6 +436,40 @@ AcceptedValues: []
 HelpMessage: ''
 ```
 
+### -UserAgent
+
+One or more user agent values.
+Only sign-ins whose user agent starts with one of the
+values are downloaded.
+Graph does the matching, so sign-ins that don't match are never
+downloaded.
+Graph can only match the start of the user agent, so values containing the
+wildcards * or ? are refused.
+Matching ignores upper and lower case.
+Pass several
+values to match any of them in one query.
+Works with -UserObject, -AllUsers, and
+-IpAddress.
+Requires the beta endpoint (the default): -Beta $false is refused because
+sign-ins from the v1.0 endpoint do not include the user agent.
+
+```yaml
+Type: System.String[]
+DefaultValue: ''
+SupportsWildcards: false
+Aliases: []
+ParameterSets:
+- Name: (All)
+  Position: Named
+  IsRequired: false
+  ValueFromPipeline: false
+  ValueFromPipelineByPropertyName: false
+  ValueFromRemainingArguments: false
+DontShow: false
+AcceptedValues: []
+HelpMessage: ''
+```
+
 ### -UserObject
 
 One or more user objects whose sign-in logs to retrieve.
@@ -487,7 +532,10 @@ This cmdlet supports the common parameters: -Debug, -ErrorAction, -ErrorVariable
 
 ## NOTES
 
-Version: 2.0.0
+Version: 2.1.0
+2.1.0 - Added -UserAgent, a server-side starts-with filter on the user agent.
+File
+        names get a _UA_ flag and titles list the user agent values.
 2.0.0 - Renamed from Get-IRTEntraSignInLog.
 The query/chunk/throttle/export engine
         was extracted into the shared private Invoke-IRTSignInLogQuery; this function

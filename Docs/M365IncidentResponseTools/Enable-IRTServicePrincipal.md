@@ -4,7 +4,7 @@ external help file: M365IncidentResponseTools-Help.xml
 HelpUri: ''
 Locale: en-US
 Module Name: M365IncidentResponseTools
-ms.date: 12/07/2026
+ms.date: 12/08/2026
 PlatyPS schema version: 2024-05-01
 title: Enable-IRTServicePrincipal
 ---

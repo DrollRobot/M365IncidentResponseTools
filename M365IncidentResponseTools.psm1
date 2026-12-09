@@ -908,8 +908,9 @@ function Get-IRTGraphDefaultScope {
         # Read applications and service principals, including their app role assignments.
         # Used by: Show-IRTServicePrincipal, Get-IRTServicePrincipal, Find-IRTDirectoryObject
         'Application.Read.All'
-        # Enable and disable service principals.
-        # Used by: Disable-IRTServicePrincipal, Enable-IRTServicePrincipal
+        # Enable, disable, and delete service principals, and delete app registrations.
+        # Used by: Disable-IRTServicePrincipal, Enable-IRTServicePrincipal,
+        # Remove-IRTServicePrincipal
         'Application.ReadWrite.All'
         # Read Entra sign-in and directory audit logs.
         # Used by: Get-IRTEntraUserSignInLog, Get-IRTEntraSPSignInLog, Get-IRTEntraAuditLog
@@ -979,7 +980,7 @@ function Get-IRTGraphDefaultScope {
         'SecurityIncident.Read.All'
     )
 }
-#EndRegion '.\Private\Connect\Get-IRTGraphDefaultScope.ps1' 112
+#EndRegion '.\Private\Connect\Get-IRTGraphDefaultScope.ps1' 113
 #Region '.\Private\Connect\Get-IRTPublicClient.ps1' -1
 
 function Get-IRTPublicClient {
@@ -2174,6 +2175,98 @@ function Show-GraphDeviceTree {
     }
 }
 #EndRegion '.\Private\Device\Show-GraphDeviceTree.ps1' 41
+#Region '.\Private\Email\Build-EmailConnectorRow.ps1' -1
+
+function Build-EmailConnectorRow {
+    <#
+    .SYNOPSIS
+    Converts Exchange Online mail connectors into rows for the Get-IRTEmailConnector
+    spreadsheet.
+
+    .DESCRIPTION
+    Pure transformation (no I/O, no Exchange calls). Sorts the connectors by when they
+    last changed, newest first. Each row starts with a Raw column that holds the full
+    connector as JSON, followed by the properties named in -Property, in that order. The
+    property order of the returned objects is the spreadsheet column order.
+
+    Values are changed for the spreadsheet as follows:
+        WhenCreated, WhenChanged - taken from the UTC copies (WhenCreatedUTC,
+                                   WhenChangedUTC) and converted to local time
+        SenderDomains            - Exchange returns each domain as an address space:
+                                   'smtp:contoso.com;1' is the address type, the domain,
+                                   and a routing cost. Only the domain is kept. A value
+                                   in any other form is kept unchanged.
+        Lists                    - joined into one comma-separated cell, because a
+                                   spreadsheet cell holds one value
+
+    .PARAMETER Connector
+    The connectors, as returned by Get-InboundConnector or Get-OutboundConnector.
+
+    .PARAMETER Property
+    The connector properties to put in the row, in column order.
+
+    .EXAMPLE
+    ```powershell
+    $Rows = Build-EmailConnectorRow -Connector (Get-InboundConnector) -Property 'Name'
+    ```
+    Builds one row per inbound connector, with a Raw column and a Name column.
+
+    .OUTPUTS
+    System.Collections.Generic.List[PSCustomObject]
+    #>
+    [OutputType([System.Collections.Generic.List[PSCustomObject]])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [psobject[]] $Connector,
+
+        [Parameter(Mandatory)]
+        [string[]] $Property
+    )
+
+    $DateProperties = @( 'WhenCreated', 'WhenChanged' )
+
+    # most recently changed first
+    $Sorted = $Connector | Sort-Object -Property 'WhenChangedUTC' -Descending
+
+    $Rows = [System.Collections.Generic.List[PSCustomObject]]::new()
+    foreach ( $Item in $Sorted ) {
+
+        $Row = [ordered]@{
+            Raw = $Item | ConvertTo-Json -Depth 10
+        }
+        foreach ( $Name in $Property ) {
+
+            if ( $Name -in $DateProperties ) {
+                # the UTC copy converts to local time correctly
+                $Utc = $Item."${Name}UTC"
+                $Value = if ( $Utc ) { ( [datetime]$Utc ).ToLocalTime() } else { $Item.$Name }
+            }
+            else {
+                $Value = $Item.$Name
+            }
+
+            if ( $Name -eq 'SenderDomains' -and $null -ne $Value ) {
+                $Value = @( $Value | ForEach-Object { "$_" -replace '^smtp:(.+);\d+$', '$1' } )
+            }
+
+            $IsList = $Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]
+            if ( $IsList ) {
+                $Value = @( $Value ) -join ', '
+            }
+
+            $Row[$Name] = $Value
+        }
+        $Rows.Add( [pscustomobject]$Row )
+    }
+
+    Write-PSFMessage -Level 8 -Message (
+        "$($MyInvocation.MyCommand.Name): Built $($Rows.Count) row(s) with " +
+        "$($Property.Count + 1) column(s)")
+    return $Rows
+}
+#EndRegion '.\Private\Email\Build-EmailConnectorRow.ps1' 90
 #Region '.\Private\Email\Build-EmailSearchName.ps1' -1
 
 function Build-EmailSearchName {
@@ -16541,6 +16634,331 @@ function Show-IRTDevice {
     }
 }
 #EndRegion '.\Public\Device\Show-IRTDevice.ps1' 106
+#Region '.\Public\Email\Get-IRTEmailConnector.ps1' -1
+
+function Get-IRTEmailConnector {
+    <#
+    .SYNOPSIS
+    Exports the tenant's inbound and outbound mail connectors to a spreadsheet.
+
+    .DESCRIPTION
+    Gets every inbound and outbound mail connector in the tenant from Exchange Online
+    (Get-InboundConnector and Get-OutboundConnector) and writes them to an Excel
+    workbook, with one worksheet for each direction. Connectors are set for the whole
+    tenant, so this function takes no user.
+
+    Inbound connectors control mail that partners or on-premises servers send into the
+    tenant. Outbound connectors control where the tenant sends mail. An attacker with
+    admin access can add a connector to send spam through the tenant, or to send the
+    tenant's mail through their own server.
+
+    Each worksheet lists the most recently changed connector first. The first column,
+    Raw, holds the full connector as JSON. The other columns are the connector properties
+    most useful in an investigation. Created and changed dates are in local time.
+    Properties with several values, such as domains, are written as one comma-separated
+    cell. Sender domains are written as plain domains (contoso.com), without the address
+    type and routing cost Exchange stores with them (smtp:contoso.com;1).
+
+    A direction with no connectors gets an Info message and no worksheet, because many
+    tenants have none. When neither direction has connectors, no workbook is written. A
+    failed lookup is reported as an error, and the other direction is still exported.
+
+    The workbook is written to the current directory as
+    EmailConnectors_<domain>_<date>.xlsx. Requires an active Exchange Online connection.
+
+    .PARAMETER Open
+    Open the Excel file immediately after export. Defaults to IRT_Config.OpenSpreadsheets.
+
+    .PARAMETER Xml
+    Export the raw connector objects to a .xml file alongside the workbook.
+    Defaults to IRT_Config.ExportXml.
+
+    .PARAMETER TableStyle
+    Excel table style. Defaults to IRT_Config.ExcelTableStyle.
+
+    .PARAMETER Font
+    Worksheet font. Defaults to IRT_Config.ExcelFont.
+
+    .EXAMPLE
+    ```powershell
+    Get-IRTEmailConnector
+    ```
+    Exports the tenant's mail connectors to a spreadsheet. The workbook opens if the
+    OpenSpreadsheets setting is on.
+
+    .EXAMPLE
+    ```powershell
+    Get-IRTEmailConnector -Open $false -Xml $true
+    ```
+    Writes the spreadsheet and a raw XML file without opening the workbook.
+
+    .OUTPUTS
+    None. Results are exported to an Excel workbook.
+
+    .NOTES
+    Version: 1.0.0
+    #>
+    [Alias('EmailConnector', 'EmailConnectors')]
+    [CmdletBinding()]
+    param (
+        [boolean] $Open = [bool]$Global:IRT_Config.OpenSpreadsheets,
+        [boolean] $Xml = $Global:IRT_Config.ExportXml,
+        [string] $TableStyle = $Global:IRT_Config.ExcelTableStyle,
+        [string] $Font = $Global:IRT_Config.ExcelFont
+    )
+
+    begin {
+        Update-IRTToken -Service 'Exchange'
+        Import-IRTModule -Name 'ExchangeOnlineManagement', 'ImportExcel', 'PSFramework'
+
+        $FunctionName = $MyInvocation.MyCommand.Name
+        $Stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+        $CurrentPath = (Get-Location).Path
+
+        # file names and titles
+        $FileNamePrefix = 'EmailConnectors'
+        $FileNameDate = (Get-Date).ToString('yy-MM-dd_HH-mm')
+        $TitleDate = (Get-Date).ToString('M/d/yy h:mmtt').ToLower()
+
+        # columns
+        $DateHeaders = @( 'WhenCreated', 'WhenChanged' )
+        $DateNumberFormat = 'm/d/yyyy h:mm:ss AM/PM'
+        $RawColumnWidth = 8
+        $DateColumnWidth = 22
+        # long columns, such as comments and domain lists, are capped and wrapped
+        $MaxColumnWidth = 60
+
+        # first columns on both worksheets
+        $CommonProperties = @(
+            'Name'
+            'Enabled'
+            'WhenCreated'
+            'WhenChanged'
+            'ConnectorType'
+            'ConnectorSource'
+            'Comment'
+        )
+        $InboundProperties = @(
+            # which senders the connector applies to
+            'SenderDomains'
+            'SenderIPAddresses'
+            'AssociatedAcceptedDomains'
+            # how strictly the connector checks that mail comes from those senders
+            'RestrictDomainsToIPAddresses'
+            'RestrictDomainsToCertificate'
+            'RequireTls'
+            'TlsSenderCertificateName'
+            # mail treated as coming from inside the organization
+            'TreatMessagesAsInternal'
+            'CloudServicesMailEnabled'
+            # IP addresses spam filtering skips when it looks for a message's real source
+            'EFSkipIPs'
+            'EFSkipLastIP'
+            'EFUsers'
+            'TrustedOrganizations'
+        )
+        $OutboundProperties = @(
+            # which mail uses the connector
+            'RecipientDomains'
+            'AllAcceptedDomains'
+            'IsTransportRuleScoped'
+            # where the mail is sent
+            'UseMXRecord'
+            'SmartHosts'
+            # whether the connection is encrypted and the receiving server is checked
+            'TlsSettings'
+            'TlsDomain'
+            'RouteAllMessagesViaOnPremises'
+            'SenderRewritingEnabled'
+            'CloudServicesMailEnabled'
+            'IsValidated'
+            'LastValidationTimestamp'
+        )
+        $Directions = @(
+            @{
+                Label         = 'inbound'
+                Command       = 'Get-InboundConnector'
+                WorksheetName = 'InboundConnectors'
+                Title         = 'Inbound connectors'
+                Properties    = $CommonProperties + $InboundProperties
+            }
+            @{
+                Label         = 'outbound'
+                Command       = 'Get-OutboundConnector'
+                WorksheetName = 'OutboundConnectors'
+                Title         = 'Outbound connectors'
+                Properties    = $CommonProperties + $OutboundProperties
+            }
+        )
+    }
+
+    process {
+
+        #region GET CONNECTORS
+        $Sheets = [System.Collections.Generic.List[hashtable]]::new()
+        $AllConnectors = [System.Collections.Generic.List[object]]::new()
+        foreach ( $Direction in $Directions ) {
+
+            $Label = $Direction.Label
+            $Command = $Direction.Command
+
+            $Elapsed = $Stopwatch.Elapsed.ToString('mm\:ss\.fff')
+            Write-PSFMessage -Level 8 -Message "${FunctionName}: ${Command} [${Elapsed}]"
+            try {
+                $Connectors = @( & $Command -ErrorAction Stop )
+            }
+            catch {
+                $Msg = "Failed to get ${Label} connectors: $($_.Exception.Message)"
+                Write-IRT $Msg -Level Error
+                continue
+            }
+
+            # many tenants have no connectors, so this is not a warning
+            if ( $Connectors.Count -eq 0 ) {
+                Write-IRT "No ${Label} connectors found."
+                continue
+            }
+            Write-IRT "Retrieved $($Connectors.Count) ${Label} connector(s)."
+
+            $AllConnectors.AddRange( $Connectors )
+            $RowParams = @{
+                Connector = $Connectors
+                Property  = $Direction.Properties
+            }
+            $Sheets.Add(@{
+                    WorksheetName = $Direction.WorksheetName
+                    Title         = $Direction.Title
+                    Rows          = @( Build-EmailConnectorRow @RowParams )
+                })
+        }
+
+        # the messages above say why there is nothing to export
+        if ( $Sheets.Count -eq 0 ) {
+            Write-PSFMessage -Level 8 -Message "${FunctionName}: No connectors to export"
+            return
+        }
+
+        #region FILE NAMES
+        $Elapsed = $Stopwatch.Elapsed.ToString('mm\:ss\.fff')
+        Write-PSFMessage -Level 8 -Message "${FunctionName}: Get-AcceptedDomain [${Elapsed}]"
+        $DefaultDomain = Get-AcceptedDomain | Where-Object { $_.Default -eq $true }
+        $DomainName = $DefaultDomain.DomainName -split '\.' | Select-Object -First 1
+        $ExcelFileName = "${FileNamePrefix}_${DomainName}_${FileNameDate}.xlsx"
+        $ExcelOutputPath = Join-Path -Path $CurrentPath -ChildPath $ExcelFileName
+
+        #region XML
+        if ( $Xml ) {
+            $XmlFileName = "${FileNamePrefix}_Raw_${DomainName}_${FileNameDate}.xml"
+            $XmlOutputPath = Join-Path -Path $CurrentPath -ChildPath $XmlFileName
+            Write-IRT "Saving raw connectors to: ${XmlFileName}"
+            $AllConnectors | Export-Clixml -Depth 10 -Path $XmlOutputPath
+        }
+
+        #region EXPORT EXCEL
+        $Package = Open-ExcelPackage -Path $ExcelOutputPath -Create
+        foreach ( $Sheet in $Sheets ) {
+
+            $WorksheetName = $Sheet.WorksheetName
+            $Elapsed = $Stopwatch.Elapsed.ToString('mm\:ss\.fff')
+            Write-PSFMessage -Level 8 -Message (
+                "${FunctionName}: Export-Excel -> '${WorksheetName}', " +
+                "$($Sheet.Rows.Count) row(s) [${Elapsed}]")
+
+            # PassThru keeps the package open, so later worksheets go into the same file
+            $ExcelParams = @{
+                ExcelPackage          = $Package
+                WorksheetName         = $WorksheetName
+                Title                 = "$($Sheet.Title) for ${DomainName} as of ${TitleDate}."
+                TableStyle            = $TableStyle
+                AutoSize              = $true
+                FreezeTopRow          = $true
+                PassThru              = $true
+                NoHyperLinkConversion = '*'
+            }
+            $null = $Sheet.Rows | Export-Excel @ExcelParams
+
+            # formatting only runs when the worksheet was written
+            $Worksheet = $Package.Workbook.Worksheets[$WorksheetName]
+            if ( -not $Worksheet ) { continue }
+
+            # table ranges
+            $SheetStartColumn = $Worksheet.Dimension.Start.Column | Convert-DecimalToExcelColumn
+            $SheetStartRow = $Worksheet.Dimension.Start.Row
+            $TableStartColumn = (
+                $Worksheet.Tables.Address | Select-Object -First 1
+            ).Start.Column | Convert-DecimalToExcelColumn
+            $TableStartRow = ( $Worksheet.Tables | Select-Object -First 1 ).Address.Start.Row + 1
+            $EndColumn = $Worksheet.Dimension.End.Column | Convert-DecimalToExcelColumn
+            $EndRow = $Worksheet.Dimension.End.Row
+            $TableRange = "${TableStartColumn}${TableStartRow}:${EndColumn}${EndRow}"
+
+            # column widths and date format
+            foreach ( $TableColumn in $Worksheet.Tables[0].Columns ) {
+
+                $ColumnId = $TableColumn.Id
+                $ColumnLetter = $ColumnId | Convert-DecimalToExcelColumn
+                if ( $TableColumn.Name -eq 'Raw' ) {
+                    $Worksheet.Column($ColumnId).Width = $RawColumnWidth
+                }
+                elseif ( $TableColumn.Name -in $DateHeaders ) {
+                    $Worksheet.Column($ColumnId).Width = $DateColumnWidth
+                    $FmtParams = @{
+                        Worksheet    = $Worksheet
+                        Range        = "${ColumnLetter}:${ColumnLetter}"
+                        NumberFormat = $DateNumberFormat
+                    }
+                    Set-ExcelRange @FmtParams
+                }
+                elseif ( $Worksheet.Column($ColumnId).Width -gt $MaxColumnWidth ) {
+                    $Worksheet.Column($ColumnId).Width = $MaxColumnWidth
+                    $WrapParams = @{
+                        Worksheet = $Worksheet
+                        Range     = "${ColumnLetter}${TableStartRow}:${ColumnLetter}${EndRow}"
+                        WrapText  = $true
+                    }
+                    Set-ExcelRange @WrapParams
+                }
+            }
+
+            # font
+            $FontParams = @{
+                Worksheet = $Worksheet
+                Range     = "${SheetStartColumn}${SheetStartRow}:${EndColumn}${EndRow}"
+                FontName  = $Font
+            }
+            Set-ExcelRange @FontParams
+
+            # left border
+            $BorderParams = @{
+                Worksheet   = $Worksheet
+                Range       = $TableRange
+                BorderLeft  = 'Thin'
+                BorderColor = 'Black'
+            }
+            Set-ExcelRange @BorderParams
+        }
+
+        #region SAVE
+        $Elapsed = $Stopwatch.Elapsed.ToString('mm\:ss\.fff')
+        Write-PSFMessage -Level 8 -Message "${FunctionName}: Close-ExcelPackage [${Elapsed}]"
+        Write-IRT "Exporting to: ${ExcelFileName}"
+        try {
+            if ( $Open ) {
+                Write-IRT "Opening Excel."
+                Close-ExcelPackage -ExcelPackage $Package -Show
+            }
+            else {
+                Close-ExcelPackage -ExcelPackage $Package
+            }
+        }
+        catch {
+            $Msg = "Could not save ${ExcelFileName}: $($_.Exception.Message) " +
+            "The file may be open in Excel."
+            Write-IRT $Msg -Level Error
+        }
+    }
+}
+#EndRegion '.\Public\Email\Get-IRTEmailConnector.ps1' 323
 #Region '.\Public\Email\Get-IRTEmailSearch.ps1' -1
 
 function Get-IRTEmailSearch {
@@ -18667,6 +19085,9 @@ function Get-IRTEntraUserSignInLog {
     naming, and hands off to the shared Invoke-IRTSignInLogQuery engine (chunking,
     throttle/retry, export). For service principal sign-ins, see Get-IRTEntraSPSignInLog.
 
+    -UserAgent limits the download to sign-ins whose user agent starts with given text.
+    Graph applies the filter, so sign-ins that don't match are never downloaded.
+
     Date range defaults to the last 30 days when no -Days, -Start, or -End is specified.
 
     .PARAMETER UserObject
@@ -18719,6 +19140,15 @@ function Get-IRTEntraUserSignInLog {
     Limit results to device code sign-ins: the redemption leg (authenticationProtocol)
     and the downstream token use Entra carries forward on originalTransferMethod.
 
+    .PARAMETER UserAgent
+    One or more user agent values. Only sign-ins whose user agent starts with one of the
+    values are downloaded. Graph does the matching, so sign-ins that don't match are never
+    downloaded. Graph can only match the start of the user agent, so values containing the
+    wildcards * or ? are refused. Matching ignores upper and lower case. Pass several
+    values to match any of them in one query. Works with -UserObject, -AllUsers, and
+    -IpAddress. Requires the beta endpoint (the default): -Beta $false is refused because
+    sign-ins from the v1.0 endpoint do not include the user agent.
+
     .PARAMETER Beta
     Use the Microsoft Graph beta endpoint. Default: $true.
 
@@ -18758,11 +19188,20 @@ function Get-IRTEntraUserSignInLog {
     ```
     Downloads interactive and non-interactive sign-ins (3-day default) for the global user.
 
+    .EXAMPLE
+    ```powershell
+    Get-IRTEntraUserSignInLog -AllUsers -UserAgent 'axios', 'python-requests' -Days 7
+    ```
+    Downloads 7 days of sign-ins for all users where the user agent starts with axios or
+    python-requests.
+
     .OUTPUTS
     None. Results are exported to an Excel workbook.
 
     .NOTES
-    Version: 2.0.0
+    Version: 2.1.0
+    2.1.0 - Added -UserAgent, a server-side starts-with filter on the user agent. File
+            names get a _UA_ flag and titles list the user agent values.
     2.0.0 - Renamed from Get-IRTEntraSignInLog. The query/chunk/throttle/export engine
             was extracted into the shared private Invoke-IRTSignInLogQuery; this function
             is now a user-specific wrapper around it (parallel to Get-IRTEntraSPSignInLog).
@@ -18825,6 +19264,10 @@ function Get-IRTEntraUserSignInLog {
         [switch] $NonInteractive,
         [switch] $DeviceCode,
 
+        # match sign-ins whose user agent starts with any of these values (server-side)
+        [ValidateNotNullOrEmpty()]
+        [string[]] $UserAgent,
+
         [boolean] $Beta = $true,
         [boolean] $Excel = $true,
         [boolean] $IpInfo = [bool]$Global:IRT_Config.IpInfoAvailable,
@@ -18833,6 +19276,53 @@ function Get-IRTEntraUserSignInLog {
     )
 
     begin {
+        $FunctionName = $MyInvocation.MyCommand.Name
+
+        #region USER AGENT
+
+        # -UserAgent is checked before any Graph call, so a bad value fails right away.
+        if ($UserAgent) {
+
+            # Graph matches userAgent with startsWith, which has no wildcards. Without this
+            # check '*python*' would return no sign-ins and give no reason.
+            $WildcardValues = @($UserAgent | Where-Object { $_ -match '[*?]' })
+            if ($WildcardValues.Count -gt 0) {
+                $ErrorParams = @{
+                    Category    = 'InvalidArgument'
+                    Message     = '-UserAgent does not support the wildcards * or ?: ' +
+                    "$($WildcardValues -join ', '). Graph can only match how a user agent " +
+                    'starts. Pass the text the user agent starts with.'
+                    ErrorAction = 'Stop'
+                }
+                Write-Error @ErrorParams
+            }
+
+            # v1.0 accepts a userAgent filter, but it is undocumented and the sign-ins it
+            # returns have no UserAgent field, so the results could not be checked.
+            # Refuse instead of switching to beta without telling the user.
+            if (-not $Beta) {
+                $ErrorParams = @{
+                    Category    = 'InvalidArgument'
+                    Message     = '-UserAgent requires the beta endpoint. Sign-ins from ' +
+                    'the v1.0 endpoint do not include the user agent. Remove -Beta $false.'
+                    ErrorAction = 'Stop'
+                }
+                Write-Error @ErrorParams
+            }
+
+            # One clause for every query: each value becomes a startsWith test, joined with
+            # 'or'. Doubling single quotes keeps a value that contains an apostrophe from
+            # ending the filter's string early. The outer parentheses keep the 'or' from
+            # binding loosely against the and-joined clauses.
+            $UserAgentTests = foreach ($Value in $UserAgent) {
+                $EscapedValue = $Value.Replace("'", "''")
+                "startsWith(userAgent, '${EscapedValue}')"
+            }
+            $UserAgentClause = "($($UserAgentTests -join ' or '))"
+            $QuotedValues = foreach ($Value in $UserAgent) { "'${Value}'" }
+            $UserAgentTitle = "User agent starts with $($QuotedValues -join ', ')"
+        }
+
         Update-IRTToken -Service 'Graph'
         $ImportParams = @{
             Name = @(
@@ -18843,6 +19333,11 @@ function Get-IRTEntraUserSignInLog {
             )
         }
         Import-IRTModule @ImportParams
+
+        if ($UserAgent) {
+            Write-PSFMessage -Level 8 -Message (
+                "${FunctionName}: User agent clause: ${UserAgentClause}")
+        }
 
         #region BEGIN
 
@@ -18958,13 +19453,14 @@ function Get-IRTEntraUserSignInLog {
 
             # build file names # must be after target is set
             # the name is sections joined with underscores: always EntraSignInLog, then
-            # short flags for active filters (NI = incl. non-interactive, DC = device code), the
-            # subject (user / AllUsers / IP), and the timestamp. The domain is omitted -
-            # the output folder is already named for the domain.
+            # short flags for active filters (NI = incl. non-interactive, DC = device code,
+            # UA = user agent), the subject (user / AllUsers / IP), and the timestamp. The
+            # domain is omitted - the output folder is already named for the domain.
             $NameSections = [System.Collections.Generic.List[string]]::new()
             $NameSections.Add( 'EntraSignInLog' )
             if ( $NonInteractive ) { $NameSections.Add( 'NI' ) }
             if ( $DeviceCode ) { $NameSections.Add( 'DC' ) }
+            if ( $UserAgent ) { $NameSections.Add( 'UA' ) }
             # the prefix is reused as the worksheet tab name in the Show- function
             $FileNamePrefix = $NameSections -join '_'
             $NameSections.Add( $FileNameSubject )
@@ -18981,6 +19477,7 @@ function Get-IRTEntraUserSignInLog {
             $TitleSections.Add( $ScopeText )
             if ( $NonInteractive ) { $TitleSections.Add( 'Incl. Non-Interactive' ) }
             if ( $DeviceCode ) { $TitleSections.Add( 'Device Code' ) }
+            if ( $UserAgent ) { $TitleSections.Add( $UserAgentTitle ) }
             $TitleScope = $TitleSections -join ', '
             if ( $RangeType -eq 'Absolute' ) {
                 $DateText = "${TitleStartDate} to ${TitleEndDate}"
@@ -19006,6 +19503,10 @@ function Get-IRTEntraUserSignInLog {
                 $FilterStrings.Add(
                     "(authenticationProtocol eq 'devicecode'" +
                     " or originalTransferMethod eq 'deviceCodeFlow')" )
+            }
+            # user agent: the clause built in begin
+            if ( $UserAgent ) {
+                $FilterStrings.Add( $UserAgentClause )
             }
 
             # noun phrase for the "Retrieving N days of <label> logs" progress message
@@ -19043,7 +19544,7 @@ function Get-IRTEntraUserSignInLog {
         }
     }
 }
-#EndRegion '.\Public\Entra\Get-IRTEntraUserSignInLog.ps1' 392
+#EndRegion '.\Public\Entra\Get-IRTEntraUserSignInLog.ps1' 475
 #Region '.\Public\Entra\Show-IRTEntraAuditLog.ps1' -1
 
 function Show-IRTEntraAuditLog {
@@ -25103,6 +25604,336 @@ function Open-IRTTenantSheet {
     }
 }
 #EndRegion '.\Public\ServicePrincipal\Open-IRTTenantSheet.ps1' 66
+#Region '.\Public\ServicePrincipal\Remove-IRTServicePrincipal.ps1' -1
+
+function Remove-IRTServicePrincipal {
+    <#
+    .SYNOPSIS
+    Deletes service principals (enterprise apps), and their app registrations when the app
+    is registered in this tenant. Requires the user to type each name to confirm.
+
+    .DESCRIPTION
+    For each service principal, reads its current properties from Graph, then looks for an
+    app registration with the same app ID in this tenant. The service principal is deleted
+    first (Remove-MgServicePrincipal), then the app registration if one was found
+    (Remove-MgApplication). Deleting an app registration stops the app from working in
+    every other tenant that uses it.
+
+    Entra keeps deleted service principals and app registrations in deleted items for 30
+    days. They can be restored during that time.
+
+    Before any deletion, the function shows the service principal's name, object ID, app
+    ID, type, owner tenant, and app registration. The user must then type the name exactly
+    to proceed. Use -Force to skip this prompt, for example in automated remediation
+    scripts. -WhatIf and -Confirm are also supported.
+
+    A service principal owned by a Microsoft tenant (listed in
+    Data\AppOwnerOrganizationId.csv) belongs to one of Microsoft's own apps. Deleting one
+    can break Microsoft 365 services for the whole tenant. For these, the function shows
+    extra warnings, asks for the name, then asks the user to type DELETE MICROSOFT APP.
+    -Force does not skip either prompt for a Microsoft-owned app.
+
+    Falls back to the service principals selected with Find-IRTServicePrincipal, in
+    $Global:IRT_ServicePrincipalObjects, when no -ServicePrincipalObject is passed.
+
+    Needs the Application.ReadWrite.All Graph permission, which Connect-IRT requests, and
+    the Application Administrator or Cloud Application Administrator role.
+
+    .PARAMETER ServicePrincipalObject
+    One or more service principal objects, as returned by Find-IRTServicePrincipal. Only
+    the Id is used; every other property is read again from Graph. Falls back to
+    $Global:IRT_ServicePrincipalObjects if omitted.
+
+    .PARAMETER Force
+    Skip the name confirmation prompt. Does not apply to Microsoft-owned apps. The
+    SupportsShouldProcess gate (-WhatIf / -Confirm) still applies.
+
+    .EXAMPLE
+    ```powershell
+    Find-IRTServicePrincipal MyApp
+    Remove-IRTServicePrincipal
+    ```
+    Find a service principal by name, then delete it. Prompts for the name before deleting.
+
+    .EXAMPLE
+    ```powershell
+    Remove-IRTServicePrincipal -ServicePrincipalObject $SP
+    ```
+    Delete a specific service principal object passed directly.
+
+    .EXAMPLE
+    ```powershell
+    Remove-IRTServicePrincipal -Force -WhatIf
+    ```
+    Show what would be deleted, without the name prompt and without deleting anything.
+
+    .OUTPUTS
+    None. Output is written to the console.
+
+    .NOTES
+    Version: 1.0.0
+    #>
+    [Alias(
+        # ServicePrincipal
+        'Remove-IRTServicePrincipals',
+        'Remove-ServicePrincipal', 'Remove-ServicePrincipals',
+        'RemoveIRTServicePrincipal', 'RemoveIRTServicePrincipals',
+        'RemoveServicePrincipal', 'RemoveServicePrincipals',
+        'DeleteServicePrincipal', 'DeleteServicePrincipals',
+        # SP
+        'Remove-IRTSP', 'Remove-IRTSPs',
+        'Remove-SP', 'Remove-SPs',
+        'RemoveIRTSP', 'RemoveIRTSPs',
+        'RemoveSP', 'RemoveSPs',
+        'DeleteSP', 'DeleteSPs',
+        # EnterpriseApplication
+        'Remove-IRTEnterpriseApplication', 'Remove-IRTEnterpriseApplications',
+        'Remove-EnterpriseApplication', 'Remove-EnterpriseApplications',
+        'RemoveIRTEnterpriseApplication', 'RemoveIRTEnterpriseApplications',
+        'RemoveEnterpriseApplication', 'RemoveEnterpriseApplications',
+        'DeleteEnterpriseApplication', 'DeleteEnterpriseApplications'
+    )]
+    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
+    param(
+        [Parameter( Position = 0 )]
+        [Alias('ServicePrincipalObjects')]
+        [psobject[]] $ServicePrincipalObject,
+
+        [switch] $Force
+    )
+
+    begin {
+        Update-IRTToken -Service 'Graph'
+        Import-IRTModule -Name 'Microsoft.Graph.Applications', 'PSFramework'
+        $FunctionName = $MyInvocation.MyCommand.Name
+
+        # if not passed directly, find global
+        if ( -not $ServicePrincipalObject -or $ServicePrincipalObject.Count -eq 0 ) {
+            $ScriptSPObjects = @( Get-GlobalServicePrincipalObject )
+            if ( -not $ScriptSPObjects -or $ScriptSPObjects.Count -eq 0 ) {
+                throw "No service principal objects passed or found in global variables."
+            }
+        }
+        else {
+            $ScriptSPObjects = $ServicePrincipalObject
+        }
+
+        # tenant IDs that own Microsoft's own apps
+        $ModuleRoot = $MyInvocation.MyCommand.Module.ModuleBase
+        $OwnerCsvParams = @{
+            Path      = $ModuleRoot
+            ChildPath = 'Data\AppOwnerOrganizationId.csv'
+        }
+        $OwnerCsvPath = Join-Path @OwnerCsvParams
+        $MicrosoftTenantIds = @(
+            Import-Csv -Path $OwnerCsvPath -ErrorAction Stop |
+                Where-Object { $_.DisplayName -eq 'Microsoft' } |
+                ForEach-Object { $_.AppOwnerOrganizationId }
+        )
+        # without this list, a Microsoft-owned app would get no extra warning
+        if ( $MicrosoftTenantIds.Count -eq 0 ) {
+            throw "No Microsoft tenant IDs found in $OwnerCsvPath."
+        }
+
+        # variables
+        $GetProperties = @(
+            'appDisplayName'
+            'appId'
+            'appOwnerOrganizationId'
+            'displayName'
+            'id'
+            'servicePrincipalType'
+        )
+        $MicrosoftPhrase = 'DELETE MICROSOFT APP'
+
+        Write-PSFMessage -Level 8 -Message (
+            "${FunctionName}: Delete $($ScriptSPObjects.Count) service principal(s). " +
+            "Microsoft tenant IDs: $($MicrosoftTenantIds -join ', ')")
+    }
+
+    process {
+
+        foreach ( $ScriptSPObject in $ScriptSPObjects ) {
+
+            $SpId = $ScriptSPObject.Id
+            if ( -not $SpId ) {
+                $InputName = if ( $ScriptSPObject.AppDisplayName ) {
+                    $ScriptSPObject.AppDisplayName
+                }
+                else {
+                    $ScriptSPObject.DisplayName
+                }
+                Write-IRT "No object ID for: $InputName. Skipping." -Level Warn
+                continue
+            }
+
+            # read the service principal again, so the checks below use current values
+            Write-PSFMessage -Level 8 -Message "${FunctionName}: Get-MgServicePrincipal $SpId"
+            $GetParams = @{
+                ServicePrincipalId = $SpId
+                Property           = $GetProperties
+                ErrorAction        = 'Stop'
+            }
+            try {
+                $Sp = Get-MgServicePrincipal @GetParams
+            }
+            catch {
+                $Msg = "Failed to get service principal ${SpId}: $($_.Exception.Message)"
+                Write-IRT $Msg -Level Error
+                continue
+            }
+
+            $SpName = @( $Sp.AppDisplayName, $Sp.DisplayName, $Sp.Id ) |
+                Where-Object { $_ } |
+                Select-Object -First 1
+            $IsMicrosoftApp = $Sp.AppOwnerOrganizationId -in $MicrosoftTenantIds
+
+            # find the app registration; Graph returns one only if it is in this tenant
+            $App = $null
+            if ( $Sp.AppId ) {
+                Write-PSFMessage -Level 8 -Message (
+                    "${FunctionName}: Get-MgApplication appId eq '$($Sp.AppId)'")
+                $AppParams = @{
+                    Filter      = "appId eq '$($Sp.AppId)'"
+                    Property    = 'id', 'appId', 'displayName'
+                    ErrorAction = 'Stop'
+                }
+                try {
+                    $App = Get-MgApplication @AppParams | Select-Object -First 1
+                }
+                catch {
+                    $Msg = "Failed to look up the app registration for ${SpName}: " +
+                    "$($_.Exception.Message) Skipping."
+                    Write-IRT $Msg -Level Error
+                    continue
+                }
+            }
+            Write-PSFMessage -Level 8 -Message (
+                "${FunctionName}: ${SpId} Microsoft=${IsMicrosoftApp} " +
+                "AppRegistration=$($App.Id)")
+
+            $OwnerText = if ( $IsMicrosoftApp ) {
+                "$($Sp.AppOwnerOrganizationId) (Microsoft)"
+            }
+            else {
+                $Sp.AppOwnerOrganizationId
+            }
+            $AppText = if ( $App ) {
+                "$($App.DisplayName) ($($App.Id))"
+            }
+            else {
+                '(not registered in this tenant)'
+            }
+
+            Write-IRT ''
+            Write-IRT 'Service principal to delete:' -Level Warn
+            Write-IRT "  Display Name     : $SpName"
+            Write-IRT "  Object ID        : $($Sp.Id)"
+            Write-IRT "  App ID           : $($Sp.AppId)"
+            Write-IRT "  Type             : $($Sp.ServicePrincipalType)"
+            Write-IRT "  Owner Tenant     : $OwnerText"
+            Write-IRT "  App Registration : $AppText"
+            Write-IRT ''
+
+            if ( $App ) {
+                Write-IRT 'The app registration will also be deleted.' -Level Warn
+                $Msg = 'If other tenants use this app, it stops working in those tenants.'
+                Write-IRT $Msg -Level Warn
+                Write-IRT ''
+            }
+
+            if ( $IsMicrosoftApp ) {
+                Write-IRT '!!! THIS SERVICE PRINCIPAL BELONGS TO A MICROSOFT APP !!!' -Level Warn
+                Write-IRT ('Deleting it can break sign-in, mail, or other Microsoft 365 ' +
+                    'services for every user in the tenant.') -Level Warn
+                $Msg = 'Do not delete it unless you know the tenant does not need it.'
+                Write-IRT $Msg -Level Warn
+                Write-IRT ''
+            }
+
+            # --- manual name confirmation (unless -Force; always for Microsoft apps) ---
+            if ( -not $Force -or $IsMicrosoftApp ) {
+
+                $Confirmation = Read-Host ('Type the service principal name exactly to ' +
+                    'confirm deletion (or press Enter to skip)')
+                if ( $Confirmation -ne $SpName ) {
+                    Write-IRT "Confirmation did not match '$SpName'. Skipping." -Level Warn
+                    continue
+                }
+            }
+
+            # --- second confirmation for Microsoft apps (never skipped) ---
+            if ( $IsMicrosoftApp ) {
+
+                Write-IRT ''
+                Write-IRT "LAST WARNING: $SpName is a Microsoft app." -Level Warn
+                Write-IRT ('Deleting it can break Microsoft 365 services for every user in ' +
+                    'the tenant.') -Level Warn
+                $Confirmation = Read-Host ("Type $MicrosoftPhrase to delete this Microsoft " +
+                    'app (or press Enter to skip)')
+                if ( $Confirmation -cne $MicrosoftPhrase ) {
+                    $Msg = "Confirmation did not match '$MicrosoftPhrase'. Skipping."
+                    Write-IRT $Msg -Level Warn
+                    continue
+                }
+            }
+
+            # --- SupportsShouldProcess gate (-WhatIf / -Confirm) ---
+            $Action = if ( $App ) {
+                'Delete service principal and app registration'
+            }
+            else {
+                'Delete service principal'
+            }
+            if ( -not $PSCmdlet.ShouldProcess($SpName, $Action) ) {
+                continue
+            }
+
+            # delete the service principal first, then its app registration
+            Write-IRT "Deleting service principal: $SpName"
+            Write-PSFMessage -Level 8 -Message (
+                "${FunctionName}: Remove-MgServicePrincipal $($Sp.Id)")
+            $RemoveSpParams = @{
+                ServicePrincipalId = $Sp.Id
+                ErrorAction        = 'Stop'
+            }
+            try {
+                Remove-MgServicePrincipal @RemoveSpParams
+            }
+            catch {
+                $Msg = "Failed to delete service principal ${SpName}: $($_.Exception.Message)"
+                Write-IRT $Msg -Level Error
+                continue
+            }
+            Write-IRT 'Service principal deleted.'
+
+            if ( $App ) {
+                Write-IRT "Deleting app registration: $($App.DisplayName)"
+                Write-PSFMessage -Level 8 -Message (
+                    "${FunctionName}: Remove-MgApplication $($App.Id)")
+                $RemoveAppParams = @{
+                    ApplicationId = $App.Id
+                    ErrorAction   = 'Stop'
+                }
+                try {
+                    Remove-MgApplication @RemoveAppParams
+                }
+                catch {
+                    $Msg = "Failed to delete app registration $($App.DisplayName): " +
+                    "$($_.Exception.Message)"
+                    Write-IRT $Msg -Level Error
+                    continue
+                }
+                Write-IRT 'App registration deleted.'
+            }
+
+            Write-IRT 'Deleted objects can be restored from Entra deleted items for 30 days.'
+        }
+
+        Write-IRT ''
+    }
+}
+#EndRegion '.\Public\ServicePrincipal\Remove-IRTServicePrincipal.ps1' 328
 #Region '.\Public\ServicePrincipal\Show-IRTServicePrincipal.ps1' -1
 
 function Show-IRTServicePrincipal {

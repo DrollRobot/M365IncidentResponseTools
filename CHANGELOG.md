@@ -3,7 +3,7 @@
 All notable changes to this project will be documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [2.14.0] - 2026-12-08 - Delete service principals, filter sign-in logs by user agent
 
 ### Added
 
