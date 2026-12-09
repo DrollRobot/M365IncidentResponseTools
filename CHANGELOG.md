@@ -167,181 +167,113 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- `Get-IRTUnifiedAuditLog`: new `-RecordType` filter restricts a search to one or more
-  UAL record types (for example `ExchangeItem`, `AzureActiveDirectoryStsLogon`).
-
-### Changed
-
-- Command help now renders EXAMPLE blocks as fenced PowerShell code on the
-  documentation site.
-- User investigation documentation gained a `-RecordType` example, corrected the note
-  implying a bare `Get-IRTUnifiedAuditLog` covers 30 days (it defaults to 1 day), and
-  synced the sign-in log examples with current behavior.
+- `Get-IRTUnifiedAuditLog -RecordType` limits a search to one or more record types.
 
 ### Fixed
 
-- Unified audit log searches that Exchange Online refused are no longer reported as
-  "Retrieved 0 logs". Exchange returns some failures, such as `Unauthorized` from the
-  sync-search path, as a warning with an empty result rather than as an error, which
-  was indistinguishable from a tenant with no matching activity. These searches are
-  now retried, and if they keep failing the results carry a DATA MISSING marker.
-- MSAL assembly load failures now report the real cause. A failed cache-extension
-  load surfaces the underlying error instead of a misleading "Unable to find type"
-  message, and a missing Microsoft.Graph.Authentication import names the dependency
-  instead of reporting an empty file path.
+- `Get-IRTUnifiedAuditLog` reported 0 logs when Exchange refused a search, so a failed
+  search looked like a tenant with no matching activity. It now retries, then marks the
+  results DATA MISSING.
+- The user investigation guide said `Get-IRTUnifiedAuditLog` searches 30 days by
+  default. It searches 1 day.
+- Token cache and Graph module load failures showed misleading errors instead of the
+  real cause.
 
 ## [v2.10.1] - 2026-08-02
 
 ### Changed
 
-- The import banner now shows the installed module version and a link to the
-  documentation site.
-- Added documentation for user investigations, service principal investigations,
-  remediation in active directory.
+- The import banner shows the module version and a link to the docs site.
+- New guides for user investigations, service principal investigations, and on-prem AD
+  remediation.
 
 ### Fixed
 
-- On-prem commands run against a remote session no longer fail on module import.
-  PSFramework is not available in those sessions, and the module no longer tries
-  to load it there.
-- Fixed many broken links in documentation site.
+- On-prem commands failed in remote sessions while importing the module.
+- Broken links on the docs site.
 
 ## [v2.10.0] - 2026-06-30
 
 ### Added
 
-- `Get-IRTAccessToken`: new public command that returns a fresh access token for Graph,
-  Exchange, or IPPS, minted on demand from the MSAL cache (silent when possible, browser
-  sign-in otherwise). Useful for manual REST calls and custom scripts.
-- `Connect-IRTRunspaceExchange`: new public command that establishes a runspace-local
-  Exchange connection with a silently-minted token. Used by playbook steps.
-- `Get-IRTAllEntraDevice`: new public command that exports every Entra ID device to a
-  spreadsheet, newest registration first.
-- `Get-IRTEmailSearch`: new public command; an interactive manager for existing
-  compliance email searches that can start, wait on, view results for, purge matched
-  email from, or delete a search.
-- `Find-IRT*` search commands: new `-FromClipboard` switch reads each non-empty
-  clipboard line as a separate search term.
-- `Get-IRTEntraSignInLog`: new `-DeviceCode` switch filters results to device-code
-  authentications.
-- The MSAL cache extension assembly is now bundled with the module instead of being
-  downloaded from nuget.org during the first Connect, so the persistent token cache
-  works offline and can no longer silently degrade.
+- `Get-IRTAccessToken` returns an access token for Graph, Exchange, or IPPS, for manual
+  REST calls and scripts.
+- `Connect-IRTRunspaceExchange` connects to Exchange inside a PowerShell runspace without
+  a sign-in prompt.
+- `Get-IRTAllEntraDevice` exports every Entra ID device to a spreadsheet.
+- `Get-IRTEmailSearch` manages existing compliance email searches: start, wait, view
+  results, purge matched email, or delete.
+- `Find-IRT*` commands: `-FromClipboard` searches for each line on the clipboard.
+- `Get-IRTEntraSignInLog -DeviceCode` shows only device code sign-ins.
 
 ### Changed
 
-- Sign-in prompts are now deterministic. Cached accounts are matched to the target
-  tenant (with per-tenant account memory), and every candidate account is tried before
-  falling back to an interactive prompt. With `EnableTokenCache` enabled, connecting to
-  a previously-used tenant requires no prompts, including in new PowerShell sessions.
-- Exchange and IPPS now always share one MSAL app, so IPPS sign-in is always silent
-  after an Exchange sign-in.
-- Token refresh now re-binds only the service whose token is stale, and reconnects are
-  scoped by ConnectionId, instead of force-reconnecting every service at once.
-- Playbook runspace workers now mint their own Exchange tokens from the shared cache
-  per step, so playbooks running longer than an hour no longer fail with expired
-  tokens. The parent keeps the shared Graph context fresh while the playbook runs.
-- Persistent token cache registration failures are now loud errors with remediation
-  guidance instead of easily-missed warnings.
-- `Get-IRTLicenseReport`: output is now a plain table. This removes the dependency on
-  the external Write-PSObject script, which produced corrupted output and errors when
-  run inside playbook runspaces. `-Runspace` is retained as a no-op for compatibility.
-- `Get-IRTLicenseReport`: E5 SKUs are now highlighted in the output so high-value
-  licenses stand out at a glance.
-- `Get-IRTEntraSignInLog`: large date-range queries are now split into chunks to avoid
-  the Graph 300-second timeout that caused big sign-in log pulls to fail.
-- `Get-IRTUnifiedAuditLog`: queries are chunked and retried, and the command now flags
-  when a chunk could not be fully retrieved so partial results are not mistaken for
-  complete ones.
+- Fewer sign-in prompts when the token cache holds accounts from several tenants. With
+  `EnableTokenCache` on, a tenant you used before needs no prompt, even in a new
+  PowerShell session.
+- IPPS no longer prompts for sign-in after Exchange signs in.
+- The persistent token cache works offline. Its library ships with the module instead of
+  downloading on first connect.
+- Token cache setup failures show as errors instead of warnings.
+- `Get-IRTLicenseReport` prints a plain table, which fixes broken output in playbooks,
+  and highlights E5 licenses.
+- `Get-IRTEntraSignInLog` no longer times out on large date ranges.
+- `Get-IRTUnifiedAuditLog` retries failed chunks and marks results it could not fully
+  retrieve.
+- Module re-import and playbook startup are faster.
 
 ### Fixed
 
-- Spurious interactive sign-in prompts when the token cache held accounts from multiple
-  customer tenants.
-- Reconnecting or refreshing Exchange/IPPS no longer tears down the other service's
-  connection.
-- `Connect-IRT -Refresh` no longer drops Graph scopes that were added with
-  `-AdditionalScope`.
-- After granting tenant-wide admin consent, the session now re-acquires and re-binds
-  the Graph token instead of keeping the pre-consent token (which lacked the newly
-  granted scopes) for the rest of its lifetime. Fixes Graph calls failing for up to an
-  hour after first contact with a new tenant (e.g. the missing domain in the terminal
-  title).
-- `Get-IRTUnifiedAuditLog`: long multi-page and multi-chunk searches now refresh the
-  token mid-search instead of failing after about an hour.
-- Playbook steps no longer intermittently fail with "Collection was modified;
-  enumeration operation may not execute": concurrent module imports across worker
-  runspaces raced on PowerShell's process-wide module-analysis caches. Imports are
-  now serialized with a mutex.
-- `Start-IRTPlaybook`: worker runspaces no longer reset the parent terminal's title to
-  plain `[IRT]`, dropping the tenant domain Connect-IRT had set.
-- `Start-IRTPlaybook`: worker runspaces now import the same module version the parent
-  session is running, instead of whatever version is installed system-wide. Previously
-  a version mismatch could make most playbook steps fail silently.
-- Module import now runs the dependency scan once per session: a successful check
-  records the module root in `$Global:ModuleDependenciesChecked` (a module-agnostic
-  table, since the dependency scripts are portable), and re-imports plus all playbook
-  runspace workers skip the scan. Speeds up module re-import and playbook startup.
-- Dependency check no longer crashes with "The property 'InstalledMax' cannot be found
-  on this object" when more than one required module is missing, so the install
-  prompt is shown correctly instead of aborting.
-- `Connect-IRT`: the session now reports the account it is actually bound to, and the
-  Graph connected-state check is evaluated correctly.
-- `Get-IRTEntraSignInLog`: fixed a degenerate trailing chunk produced when splitting a
-  sign-in log query by date range.
-- ip_info enrichment no longer fails on large sign-in log pulls.
+- Reconnecting or refreshing Exchange or IPPS dropped the other service's connection.
+- `Connect-IRT -Refresh` dropped scopes added with `-AdditionalScope`.
+- Graph calls failed for up to an hour after granting admin consent in a new tenant.
+- Long `Get-IRTUnifiedAuditLog` searches and playbooks failed after about an hour, when
+  tokens expired.
+- Playbook steps sometimes failed when several started at the same time.
+- `Start-IRTPlaybook` removed the tenant domain from the terminal title.
+- Most `Start-IRTPlaybook` steps could fail silently when the installed module version
+  differed from the one the session was running.
+- The dependency check crashed when more than one required module was missing.
+- `Connect-IRT` could report the wrong account or Graph connection state.
+- IP enrichment failed on large sign-in log pulls.
 
 ### Security
 
-- `Connect-IRT` / `Get-IRTAccessToken`: access tokens minted for a different tenant are
-  now rejected, and the session refuses to bind to a mismatched account. Previously a
-  silently-acquired token from an account's home tenant could bind a session to a tenant
-  with no relationship to the intended target.
+- `Connect-IRT` and `Get-IRTAccessToken` reject tokens issued for a different tenant.
+  Before, a token from the account's home tenant could connect the session to the wrong
+  tenant.
 
 
 ## [v2.9.2] - 2026-06-10
 
 ### Fixed
 
-- `Show-IRTEntraAuditLog`: Fixed bug that prevented importing from xml.
-- `Show-IRTEntraAuditLog`, `Show-IRTEntraSignInLog`, `Show-IRTServicePrincipalSignIn`,
-  `Show-IRTUnifiedAuditLog`, `Show-IRTMessageTrace`: supplying neither a log-object list
-  nor `-XmlPath` now raises a clear `InvalidArgument` error instead of crashing with a
-  null-index error or halting with a mandatory-parameter prompt.
-- `Show-IRTServicePrincipal`: Fixed crash when there were no results.
+- `Show-IRTEntraAuditLog` failed to import from XML.
+- The `Show-` log commands crashed or prompted when given neither log objects nor
+  `-XmlPath`. They now show a clear error.
+- `Show-IRTServicePrincipal` crashed when there were no results.
 
 
 ## [v2.9.1] - 2026-06-07
 
 ### Added
 
-- `New-IRTEmailSearch`: new function that builds and launches a compliance content search
-  for email activity using an interactive criteria builder. (partially complete)
-- `Get-TenantOidc`: now a public command; accepts a domain name or tenant GUID and
-  returns the tenant display name, tenant ID, and cloud environment.
-- `Start-IRTPlaybook`: new `-NewTab` parameter opens the investigation folder in a new
-  Windows Terminal tab so you can keep working while the playbook runs.
-- `Get-IRTUnifiedAuditLog`: new `-ResultLimit` parameter stops the query once the
-  specified number of records is reached. Queries spanning more than 6 months are now
-  automatically split into chunks to work around API limits.
-- Module dependencies are now detected and loaded dynamically instead of using
-  `RequiredModules`, reducing module startup time.
-- Added Confirm-Dependencies/Install-Dependencies rather than using RequiredModules
-  to speed up module load time and make it easier to install dependencies.
-- IP address conditional formatting rules are now read from a spreadsheet at a configurable
-  path, allowing users to create their own conditional formatting rules.
-- Added automatic cloud detection using OIDC data. You no longer have to specify `-GCCHigh`
-  with Connect-IRT. (though, you can still specify a cloud with `-Cloud UsGov/Commercial`
-  to bypass OIDC lookup)
+- `New-IRTEmailSearch` builds and starts a compliance email search from interactive
+  prompts. (partially complete)
+- `Get-TenantOidc` is now public. It returns a tenant's name, ID, and cloud from a domain
+  or tenant ID.
+- `Start-IRTPlaybook -NewTab` opens the investigation folder in a new Windows Terminal
+  tab, so you can keep working while the playbook runs.
+- `Get-IRTUnifiedAuditLog -ResultLimit` stops a search after that many records. Searches
+  longer than 6 months are split automatically.
+- The module loads faster. `Install-IRTDependencies` installs missing dependencies.
+- IP address highlighting rules in exports come from a spreadsheet you can edit.
 
 ### Fixed
 
-- `Get-IRTTenantOwner`: failed cross-cloud queries are now correctly identified and
-  reported instead of being silently treated as successful.
-- `Install-IRTDependencies`: a failure installing one module no longer causes all
-  subsequent install attempts to fail in the same session.
-- `Install-IRTDependencies`: added `-SkipPublisherCheck` and `-AllowClobber` to prevent
-  errors when a module conflicts with an existing publisher or version.
+- `Get-IRTTenantOwner` treated failed cross-cloud lookups as successful.
+- `Install-IRTDependencies` failed on publisher or version conflicts, and one failed
+  install made later installs in the session fail.
 
 
 ## [v2.9.0] - 2026-05-30
@@ -350,7 +282,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `-AllMatches` option on `Find-` functions to return all matching objects instead of
   failing when there are multiple matches.
-- Added option for MSAL on-disk token cache so re-authentication is not required in every session.
+- Optional on-disk token cache, so you don't have to sign in again in every session. It is
+  off by default, because tokens stored on disk are a security risk.
 - `Import-IRT` (alias: irt) to pre-load the module in the background while working in the terminal,
   reducing the wait on first use.
 
@@ -366,10 +299,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Commands no longer fail after token expiration; tokens are refreshed automatically.
-
-### Security
-
-- On-disk MSAL token cache is a security risk. Option is disabled by default.
 
 
 ## [v2.8.3] - 2026-05-27
