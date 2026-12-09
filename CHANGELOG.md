@@ -11,6 +11,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   with the given text.
 - `Remove-IRTServicePrincipal` deletes an enterprise app, and its app registration when the
   app is registered in this tenant.
+- `Get-IRTEmailConnector` exports the tenant's inbound and outbound mail connectors to a
+  spreadsheet.
 
 ## [2.13.1] - 2026-12-07 - Find-IRTAdUser fix, Copy-IRTFunction command list
 

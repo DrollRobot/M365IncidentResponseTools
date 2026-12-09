@@ -185,6 +185,7 @@ Show-IRTTeamsExternalDomain -Path 'C:\Cases\Contoso'
 | [Find-IRTDirectoryObject](M365IncidentResponseTools/Find-IRTDirectoryObject.md) | Extracts GUIDs from text or clipboard and resolves them to their Graph directory objects. |
 | [New-IRTEmailSearch](M365IncidentResponseTools/New-IRTEmailSearch.md) | Builds and launches a compliance content search for email activity. |
 | [Get-IRTEmailSearch](M365IncidentResponseTools/Get-IRTEmailSearch.md) | Interactive manager for existing email searches: start, wait, view results, purge matched email, or delete the search. |
+| [Get-IRTEmailConnector](M365IncidentResponseTools/Get-IRTEmailConnector.md) | Exports the tenant's inbound and outbound mail connectors to a spreadsheet. An attacker can add a connector to send spam through the tenant or send its mail through their own server. |
 
 **Investigating service principals:**
 [Service Principal Investigation](investigation-sp.md)
